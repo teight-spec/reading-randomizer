@@ -141,8 +141,21 @@ function acceptInvite(state, now = Date.now()) {
 
 function recordSkip(state, now = Date.now()) {
   const next = cloneState(state);
-  if (!isUnfinished(next) || next.session?.ended) {
-    return { state: next, decision: "noop", skippedUrl: null };
+  if (!isUnfinished(next)) {
+    return {
+      state: next,
+      decision: "noop",
+      reason: next.session?.ended ? "session-ended" : "no-current",
+      skippedUrl: null
+    };
+  }
+  if (next.session?.ended) {
+    next.session = {
+      openId: `open-${now}`,
+      openedAt: new Date(now).toISOString(),
+      skipCount: 0,
+      ended: false
+    };
   }
   const skippedUrl = next.current.articleUrl;
   next.skipped = [

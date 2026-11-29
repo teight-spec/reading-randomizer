@@ -32,6 +32,7 @@ class ReadingLoopService {
     historyStore,
     knowledgeDatabase,
     extractReaderArticle,
+    siteStore,
     logPath
   }) {
     this.store = new ReadingLoopStore(userDataPath);
@@ -40,6 +41,7 @@ class ReadingLoopService {
     this.historyStore = historyStore;
     this.knowledgeDatabase = knowledgeDatabase;
     this.extractReaderArticle = extractReaderArticle;
+    this.siteStore = siteStore;
     this.logPath = logPath || process.env.SUIYUE_LOOP_LOG_FILE || "/tmp/rr-pr1-isolated-loop.log";
   }
 
@@ -50,45 +52,42 @@ class ReadingLoopService {
   async open() {
     const opened = startOpen(await this.store.load(), Date.now());
     let state = opened.state;
+    await this.store.save(state);
 
     if (opened.decision === "resume") {
-      await this.store.save(state);
       const payload = await this.loadArticle(state.current.articleUrl, { resume: true });
       await this.log("open_resume", {
         articleUrl: state.current.articleUrl,
         openId: state.session?.openId
       });
-      return this.wrap("resume", payload, state);
+      return this.wrap("resume", await this.withConfiguredSources(payload), state);
     }
 
     if (opened.decision === "pendingBookmark") {
-      await this.store.save(state);
       const url = state.pendingBookmark.articleUrl || state.current?.articleUrl;
       const payload = await this.loadArticle(url, { resume: true });
       await this.log("open_bookmark", { articleUrl: url });
-      return this.wrap("bookmark", payload, state, { bookmark: state.pendingBookmark });
+      return this.wrap("bookmark", await this.withConfiguredSources(payload), state, { bookmark: state.pendingBookmark });
     }
 
     if (opened.decision === "pendingInvite") {
-      await this.store.save(state);
       const payload = await this.loadArticle(state.pendingInvite.articleUrl, { resume: false });
       const inviteReason = state.pendingInvite.inviteReason || this.reasonFor(payload);
       await this.log("open_pending_invite", {
         articleUrl: state.pendingInvite.articleUrl,
         openId: state.session?.openId
       });
-      return this.wrap("invite", payload, state, { inviteKind: "nextAfterCross", inviteReason });
+      return this.wrap("invite", await this.withConfiguredSources(payload), state, { inviteKind: "nextAfterCross", inviteReason });
     }
 
-    await this.maybeAdoptLegacySeat(state);
-    state = await this.store.load();
+    state = await this.maybeAdoptLegacySeat(state);
     if (isUnfinished(state)) {
       const payload = await this.loadArticle(state.current.articleUrl, { resume: true });
       await this.log("open_resume_legacy", {
         articleUrl: state.current.articleUrl,
         openId: state.session?.openId
       });
-      return this.wrap("resume", payload, state);
+      return this.wrap("resume", await this.withConfiguredSources(payload), state);
     }
 
     return this.pickAndInvite(state, { inviteKind: "opening" });
@@ -98,8 +97,16 @@ class ReadingLoopService {
     const current = await this.store.load();
     const preview = recordSkip(current, Date.now());
     if (preview.decision === "noop") {
-      await this.log("skip_noop", { ended: Boolean(current.session?.ended) });
-      return { mode: current.session?.ended ? "end" : "noop", loop: current };
+      await this.log("skip_noop", {
+        ended: Boolean(current.session?.ended),
+        reason: preview.reason || null
+      });
+      if (current.session?.ended && !isUnfinished(current)) {
+        return this.wrap("end", await this.withConfiguredSources({}), current);
+      }
+      return this.wrap("noop", await this.withConfiguredSources({
+        readerError: "No unfinished article to skip"
+      }), current);
     }
 
     if (preview.decision === "end") {
@@ -123,7 +130,7 @@ class ReadingLoopService {
         skippedUrl: current.current?.articleUrl,
         readerError: picked?.readerError || null
       });
-      return this.wrap("skipFailed", picked, current, { keptCurrent: true });
+      return this.wrap("skipFailed", await this.withConfiguredSources(picked), current, { keptCurrent: true });
     }
 
     if (preview.skippedUrl) {
@@ -134,11 +141,12 @@ class ReadingLoopService {
       enteredBody: true
     });
     await this.store.save(assigned);
+    await this.markCurrentOpened(picked);
     await this.log("skip_replace", { articleUrl: picked.article.url });
-    return this.wrap("replace", picked, assigned);
+    return this.wrap("replace", await this.withConfiguredSources(picked), assigned);
   }
 
-  async cross() {
+  async cross(progress = {}) {
     const current = await this.store.load();
     if (!isUnfinished(current)) {
       if (current.pendingInvite?.articleUrl) {
@@ -152,7 +160,7 @@ class ReadingLoopService {
 
     const crossed = markCrossed(current, Date.now());
     await this.store.save(crossed);
-    const snapshot = await this.persistCrossedSnapshot(crossed);
+    const snapshot = await this.persistCrossedSnapshot(crossed, progress);
     await this.log("cross", {
       articleUrl: crossed.current?.articleUrl,
       snapshotSaved: Boolean(snapshot?.snapshotSaved)
@@ -209,8 +217,9 @@ class ReadingLoopService {
       article: null,
       readerArticle: null
     };
+    await this.markCurrentOpened(payload);
     await this.log("accept_invite", { articleUrl: url, via: accepted.current?.via });
-    return this.wrap("reading", payload, accepted);
+    return this.wrap("reading", await this.withConfiguredSources(payload), accepted);
   }
 
   async maybeAdoptLegacySeat(state) {
@@ -240,7 +249,11 @@ class ReadingLoopService {
     if (!picked.article) {
       await this.store.save(state);
       await this.log("invite_empty", { inviteKind });
-      return this.wrap(inviteKind === "nextAfterCross" ? "emptyAfterCross" : "empty", picked, state);
+      return this.wrap(
+        inviteKind === "nextAfterCross" ? "emptyAfterCross" : "empty",
+        await this.withConfiguredSources(picked),
+        state
+      );
     }
     const inviteReason = this.reasonFor(picked);
     const meta = { ...this.metaFromPayload(picked), inviteReason };
@@ -252,7 +265,7 @@ class ReadingLoopService {
     }
     await this.store.save(nextState);
     await this.log("invite", { inviteKind, articleUrl: picked.article.url });
-    return this.wrap("invite", picked, nextState, { inviteKind, inviteReason });
+    return this.wrap("invite", await this.withConfiguredSources(picked), nextState, { inviteKind, inviteReason });
   }
 
   async pickNext(exclude) {
@@ -334,12 +347,22 @@ class ReadingLoopService {
     return recent[0] || null;
   }
 
-  async persistCrossedSnapshot(loop) {
+  async persistCrossedSnapshot(loop, progress = {}) {
     const articleUrl = loop?.current?.articleUrl;
     if (!articleUrl || !this.knowledgeDatabase?.archiveCrossedReading) return null;
     try {
       const cached = await this.articleCache?.getArticle?.(articleUrl) || null;
       const position = this.knowledgeDatabase.getReadingPosition?.(articleUrl) || null;
+      const maxScrollDepth = Math.max(
+        Number(progress?.maxScrollDepth) || 0,
+        Number(position?.maxScrollDepth) || 0,
+        Number(progress?.progressPercent || position?.progressPercent || 0) / 100
+      );
+      const progressPercent = Math.max(
+        Number(progress?.progressPercent) || 0,
+        Number(position?.progressPercent) || 0,
+        Math.round(maxScrollDepth * 100)
+      );
       return this.knowledgeDatabase.archiveCrossedReading({
         cachedItem: cached || {
           site: {
@@ -356,10 +379,12 @@ class ReadingLoopService {
         progress: {
           articleUrl,
           articleTitle: loop.current?.articleTitle || articleUrl,
-          siteId: loop.current?.siteId || position?.siteId || "",
-          siteTitle: loop.current?.siteTitle || position?.siteTitle || "",
-          siteDomain: loop.current?.siteDomain || position?.siteDomain || "",
-          progressPercent: position?.progressPercent || 0
+          siteId: loop.current?.siteId || progress?.siteId || position?.siteId || "",
+          siteTitle: loop.current?.siteTitle || progress?.siteTitle || position?.siteTitle || "",
+          siteDomain: loop.current?.siteDomain || progress?.siteDomain || position?.siteDomain || "",
+          progressPercent,
+          maxScrollDepth,
+          activeMs: Math.max(Number(progress?.activeMs) || 0, Number(position?.activeMs) || 0)
         },
         crossedAt: Date.parse(loop.current?.crossedAt) || Date.now()
       });
@@ -376,6 +401,8 @@ class ReadingLoopService {
   }
 
   wrap(mode, payload, loop, extras = {}) {
+    const sites = extras.sites || payload?.sites || [];
+    const hasConfiguredSources = extras.hasConfiguredSources ?? payload?.hasConfiguredSources ?? sites.length > 0;
     return {
       mode,
       site: payload?.site || null,
@@ -385,10 +412,41 @@ class ReadingLoopService {
       resume: payload?.resume || null,
       skippedSites: payload?.skippedSites || [],
       unavailable: payload?.unavailable || false,
+      sites,
+      hasConfiguredSources: Boolean(hasConfiguredSources),
+      configuredSiteCount: extras.configuredSiteCount ?? payload?.configuredSiteCount ?? sites.length,
       marks: marksFor(loop, payload?.article?.url || loop?.current?.articleUrl || extras.bookmark?.articleUrl),
       loop,
       ...extras
     };
+  }
+
+  async listConfiguredSites() {
+    const store = this.siteStore || this.articlePrefetcher?.siteStore;
+    if (!store?.listSites) return [];
+    const sites = await store.listSites();
+    return Array.isArray(sites) ? sites : [];
+  }
+
+  async withConfiguredSources(payload = {}) {
+    const listed = await this.listConfiguredSites();
+    const sites = (Array.isArray(payload?.sites) && payload.sites.length) ? payload.sites : listed;
+    return {
+      ...payload,
+      sites,
+      hasConfiguredSources: sites.length > 0 || listed.length > 0,
+      configuredSiteCount: Math.max(sites.length, listed.length)
+    };
+  }
+
+  async markCurrentOpened(payload) {
+    if (!payload?.site || !payload?.article?.url) return;
+    if (this.articlePrefetcher?.recordServed) {
+      await this.articlePrefetcher.recordServed(payload.site, payload.article);
+      return;
+    }
+    await this.historyStore?.markSiteVisited?.(payload.site);
+    await this.historyStore?.markOpened?.(payload.site, payload.article);
   }
 
   async log(event, payload = {}) {

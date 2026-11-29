@@ -235,6 +235,16 @@ class KnowledgeDatabase {
   }
 
   recordProgress(payload = {}, cachedItem = null) {
+    if (!this.isOpen()) {
+      return {
+        ignored: true,
+        reason: "closed",
+        articleId: null,
+        completed: false,
+        newlyCompleted: false,
+        analysisQueued: false
+      };
+    }
     const progress = normalizeProgress(payload);
     const canonicalUrl = normalizeUrl(cachedItem?.article?.url || progress.articleUrl);
     if (!canonicalUrl) throw new Error("A valid article URL is required");
@@ -887,20 +897,37 @@ class KnowledgeDatabase {
     return row ? mapShelfRow(row, Boolean(row.collected)) : null;
   }
 
+  isOpen() {
+    return Boolean(this.db) && this.db.isOpen !== false;
+  }
+
   getReadingPosition(articleUrl) {
     const canonical = normalizeUrl(articleUrl);
-    if (!canonical) return null;
+    if (!canonical || !this.isOpen()) return null;
     const row = this.db.prepare(`
-      SELECT article_title, progress_percent, anchor_json, last_seen_at
+      SELECT article_title, progress_percent, anchor_json, last_seen_at,
+             site_id, site_title, site_domain
       FROM reading_sessions
       WHERE article_url = ?
       ORDER BY last_seen_at DESC
       LIMIT 1
     `).get(canonical);
     if (!row) return null;
+    const totals = this.db.prepare(`
+      SELECT
+        COALESCE(SUM(active_ms), 0) AS active_ms,
+        COALESCE(MAX(max_scroll_depth), 0) AS max_scroll_depth
+      FROM reading_sessions
+      WHERE article_url = ?
+    `).get(canonical);
     return {
       articleTitle: row.article_title,
+      siteId: row.site_id || "",
+      siteTitle: row.site_title || "",
+      siteDomain: row.site_domain || "",
       progressPercent: Math.round(Number(row.progress_percent) || 0),
+      maxScrollDepth: Number(totals?.max_scroll_depth) || 0,
+      activeMs: Number(totals?.active_ms) || 0,
       anchor: parseAnchor(row.anchor_json),
       lastSeenAt: row.last_seen_at
     };
@@ -999,14 +1026,18 @@ class KnowledgeDatabase {
   }
 
   close() {
-    if (this.db?.isOpen !== false) {
-      try {
-        this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-      } catch {
-        // Shutdown should proceed even when checkpointing is unavailable.
-      }
-      this.db.close();
+    if (!this.isOpen()) return;
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } catch {
+      // Shutdown should proceed even when checkpointing is unavailable.
     }
+    try {
+      this.db.close();
+    } catch {
+      // A second close during quit should not block shutdown.
+    }
+    this.db = null;
   }
 }
 

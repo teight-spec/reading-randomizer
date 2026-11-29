@@ -86,7 +86,7 @@
       this.elements.stats.textContent = `已收录 ${stats.total} 篇 · 已分析 ${stats.analyzed} 篇 · 待分析 ${stats.pending} 篇`;
       this.elements.list.innerHTML = articles.length
         ? articles.map((article) => renderListItem(article, article.id === state.selectedId)).join("")
-        : '<div class="knowledge-empty"><strong>没有匹配的文章</strong><span>完成阅读的文章会自动收录到这里。</span></div>';
+        : `<div class="knowledge-empty"><strong>没有匹配的文章</strong><span>${(typeof window !== "undefined" && window.KnowledgeCopy?.emptyBody) || "过线后的文章会出现在这里。"}</span></div>`;
       if (state.selectedId && articles.some((article) => article.id === state.selectedId)) {
         await this.select(state.selectedId, false);
       } else if (articles[0]) {
@@ -137,8 +137,8 @@
     renderEmptyDetail() {
       this.elements.detail.innerHTML = `
         <div class="knowledge-empty">
-          <strong>完成的阅读会出现在这里。</strong>
-          <span>在阅读模式中有效阅读三分钟，并读到文章末尾即可收录。</span>
+          <strong>${(typeof window !== "undefined" && window.KnowledgeCopy?.emptyTitle) || "完成的阅读会出现在这里。"}</strong>
+          <span>${(typeof window !== "undefined" && window.KnowledgeCopy?.emptyBody) || "滑到文末并在收口上继续向前，过线后才会收录。只打开或只滑一点不会进入这里。"}</span>
         </div>
       `;
     },

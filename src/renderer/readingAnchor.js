@@ -71,6 +71,10 @@
     };
   }
 
+  function resolveRestoreTargetFromResume(layout = {}, resume = null) {
+    return resolveRestoreTarget(layout, resume?.anchor || null);
+  }
+
   function captureFromDom(scrollElement, articleElement) {
     if (!scrollElement || !articleElement) {
       return { kind: "percentage", progressPercent: 0 };
@@ -133,6 +137,7 @@
     isResumePromptRange,
     progressPercentFromScroll,
     resolveRestoreTarget,
+    resolveRestoreTargetFromResume,
     shouldShowContinueTag
   };
 });

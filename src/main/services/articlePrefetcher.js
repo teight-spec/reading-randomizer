@@ -70,7 +70,6 @@ class ArticlePrefetcher {
     const readUrls = await this.getReadUrlSet();
     const cached = await this.articleCache.getAnyReady(sites.map((site) => site.id), readUrls);
     if (cached) {
-      await this.recordServed(cached.site, cached.article);
       return {
         site: cached.site,
         article: cached.article,
@@ -107,7 +106,6 @@ class ArticlePrefetcher {
       for (const article of articles.filter((item) => !readUrls.has(item.url))) {
         try {
           const readerArticle = await this.extractAndCache(site, article);
-          await this.recordServed(site, article);
           return {
             site,
             article,
@@ -144,7 +142,6 @@ class ArticlePrefetcher {
     const cached = await this.articleCache.getReadyForSite(site.id, readUrls);
     if (cached) {
       this.refreshSiteInBackground(site);
-      await this.recordServed(cached.site, cached.article);
       return {
         site: cached.site,
         article: cached.article,
@@ -160,7 +157,6 @@ class ArticlePrefetcher {
     for (const article of articles.filter((item) => !readUrls.has(item.url))) {
       try {
         const readerArticle = await this.extractAndCache(site, article);
-        await this.recordServed(site, article);
         return {
           site,
           article,

@@ -139,6 +139,25 @@
       this.session.maxScrollDepth = Math.max(this.session.maxScrollDepth, currentDepth);
     }
 
+    getProgressSnapshot() {
+      if (!this.session) return null;
+      const anchor = this.options?.getAnchor?.() || null;
+      return {
+        sessionId: this.session.sessionId,
+        articleUrl: this.session.articleUrl,
+        articleTitle: this.session.articleTitle,
+        siteId: this.session.siteId,
+        siteTitle: this.session.siteTitle,
+        siteDomain: this.session.siteDomain,
+        startedAt: this.session.startedAt,
+        activeMs: Math.round(this.session.activeMs || 0),
+        maxScrollDepth: Number(this.session.maxScrollDepth || 0),
+        bottomDwellMs: Math.round(this.session.bottomDwellMs || 0),
+        progressPercent: Number(anchor?.progressPercent || Math.round((this.session.maxScrollDepth || 0) * 100)),
+        anchor
+      };
+    }
+
     async flush() {
       if (!this.session) return null;
       if (this.flushPromise) {

@@ -7,7 +7,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const MESSAGES = {
     no_sources: "还没有阅读来源，请添加网站或导入书签。",
-    unavailable: "暂时抽不到可阅读的文章，请稍后再试。",
+    unavailable: "暂时没有合适的文章，请稍后再试。",
     extract_failed: "找到了候选文章，但无法提取正文。可以重试，或打开原文。",
     timeout: "文章加载超时，请稍后再试。"
   };
@@ -33,6 +33,8 @@
   }
 
   function hasConfiguredSources(result) {
+    if (result?.hasConfiguredSources === true) return true;
+    if (Number(result?.configuredSiteCount) > 0) return true;
     if (Array.isArray(result?.sites) && result.sites.length > 0) return true;
     if (result?.site) return true;
     return false;
@@ -66,7 +68,7 @@
       };
     }
 
-    if (text.includes("no reading sources") || (!hasConfiguredSources(result) && !result?.article && !firstExtractFailure(result))) {
+    if (!hasConfiguredSources(result) && (text.includes("no reading sources") || (!result?.article && !firstExtractFailure(result)))) {
       return { kind: "no_sources", message: MESSAGES.no_sources, article: null, site: null, readerArticle: null, originalUrl: null };
     }
 
@@ -155,13 +157,21 @@
     }
 
     if (mode === "noop") {
+      const alreadyEnded = Boolean(result?.loop?.session?.ended) && !hasCurrentArticle;
       return {
-        applyLoopResult: false,
+        applyLoopResult: alreadyEnded,
         replaceCurrent: false,
         keepCurrent: Boolean(hasCurrentArticle),
         showImportGuide: false,
-        showSessionEnd: false,
-        notice: hasCurrentArticle ? { kind: "unavailable", message: MESSAGES.unavailable, canRetry: true, openOriginalUrl: null } : null,
+        showSessionEnd: alreadyEnded,
+        notice: alreadyEnded
+          ? null
+          : {
+              kind: "unavailable",
+              message: hasCurrentArticle ? MESSAGES.unavailable : "现在没有可跳过的文章。",
+              canRetry: Boolean(hasCurrentArticle),
+              openOriginalUrl: null
+            },
         nextReading: null
       };
     }

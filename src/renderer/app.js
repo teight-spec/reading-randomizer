@@ -2005,12 +2005,15 @@ function restoreReadingPosition(resume) {
     height: element.getBoundingClientRect().height,
     textLength: (element.textContent || "").length
   }));
-  const target = window.ReadingAnchor.resolveRestoreTarget({
+  const resolve = window.ReadingAnchor.resolveRestoreTargetFromResume || window.ReadingAnchor.resolveRestoreTarget;
+  const layout = {
     paragraphs,
-    anchor,
     scrollHeight: elements.readerModeView.scrollHeight,
     clientHeight: elements.readerModeView.clientHeight
-  });
+  };
+  const target = window.ReadingAnchor.resolveRestoreTargetFromResume
+    ? resolve(layout, resume)
+    : resolve(layout, anchor);
   elements.readerModeView.scrollTop = target.scrollTop;
   if (target.mode === "paragraph" && Number.isInteger(target.paragraphIndex)) {
     const paragraph = elements.readerArticle.querySelectorAll("p")[target.paragraphIndex];
@@ -2360,10 +2363,12 @@ async function crossReadingLoop() {
   state.loopCrossing = true;
   state.nextReadingRetry = { type: "open" };
   try {
+    await window.ReaderProgressTracker?.flush?.();
+    const progress = window.ReaderProgressTracker?.getProgressSnapshot?.() || null;
     await requestNextReading({
       pendingStatus: "正在准备下一篇…",
       action: "cross",
-      fetchReading: () => window.readerApi.crossReadingLoop()
+      fetchReading: () => window.readerApi.crossReadingLoop(progress || {})
     });
   } finally {
     state.loopCrossing = false;

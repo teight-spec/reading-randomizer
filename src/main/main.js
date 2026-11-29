@@ -24,6 +24,7 @@ const { GroqAnalyzer } = require("./services/groqAnalyzer");
 const { KnowledgeAnalysisQueue } = require("./services/knowledgeAnalysisQueue");
 const { RuntimeDiagnosticsStore } = require("./services/runtimeDiagnosticsStore");
 const { ReadingLoopService } = require("./services/readingLoopService");
+const { closeKnowledgeOnQuit } = require("./services/closeKnowledgeOnQuit");
 const { setBrowserDiagnosticRecorder } = require("./services/browserExtractionController");
 const {
   boundedId,
@@ -159,7 +160,8 @@ app.whenReady().then(() => {
     articleCache,
     historyStore,
     knowledgeDatabase,
-    extractReaderArticle
+    extractReaderArticle,
+    siteStore
   });
   installRequestBlocker(session.defaultSession);
   networkDiagnostics = installNetworkDiagnostics({
@@ -189,22 +191,52 @@ app.on("window-all-closed", () => {
   }
 });
 
-app.on("before-quit", () => {
+let knowledgeQuitStarted = false;
+
+app.on("before-quit", (event) => {
+  if (knowledgeQuitStarted) return;
+  event.preventDefault();
+  knowledgeQuitStarted = true;
   knowledgeAnalysisQueue?.stop();
-  knowledgeDatabase?.close();
+  closeKnowledgeOnQuit({
+    timeoutMs: 2000,
+    flush: () => flushRendererReadingProgress(),
+    close: () => knowledgeDatabase?.close()
+  }).finally(() => {
+    app.quit();
+  });
 });
+
+async function flushRendererReadingProgress() {
+  const windows = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());
+  await Promise.all(windows.map((win) => win.webContents.executeJavaScript(
+    "Promise.resolve(window.ReaderProgressTracker && window.ReaderProgressTracker.flush ? window.ReaderProgressTracker.flush() : null)",
+    true
+  ).catch(() => null)));
+}
 
 function registerIpcHandlers() {
   handleIpc("reading:next", async () => {
-    return articlePrefetcher.consume();
+    const result = await articlePrefetcher.consume();
+    if (result?.site && result?.article?.url) {
+      await articlePrefetcher.recordServed(result.site, result.article);
+    }
+    return result;
   });
 
   handleIpc("reading:site", async (_event, siteId) => {
     const site = await siteStore.getSite(boundedId(siteId, "Site ID"));
-    return articlePrefetcher.prepareForSite(site);
+    const result = await articlePrefetcher.prepareForSite(site);
+    if (result?.site && result?.article?.url) {
+      await articlePrefetcher.recordServed(result.site, result.article);
+    }
+    return result;
   });
 
   handleIpc("reading:progress", async (_event, payload) => {
+    if (!knowledgeDatabase?.isOpen?.()) {
+      return { ignored: true, reason: "closed", newlyCompleted: false, analysisQueued: false };
+    }
     const progress = validateReadingProgress(payload);
     const cachedItem = await articleCache.getArticle(progress.articleUrl);
     const result = knowledgeDatabase.recordProgress(progress, cachedItem);
@@ -507,7 +539,7 @@ function registerIpcHandlers() {
 
   handleIpc("reading:loopOpen", async () => readingLoopService.open());
   handleIpc("reading:loopSkip", async () => readingLoopService.skip());
-  handleIpc("reading:loopCross", async () => readingLoopService.cross());
+  handleIpc("reading:loopCross", async (_event, payload) => readingLoopService.cross(payload || {}));
   handleIpc("reading:loopAccept", async () => readingLoopService.accept());
   handleIpc("reading:loopState", async () => readingLoopService.getState());
   handleIpc("reading:loopSaveMark", async (_event, payload) => readingLoopService.saveMark(payload || {}));
