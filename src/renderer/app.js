@@ -2205,7 +2205,7 @@ function renderShelf() {
     const url = escapeHtml(item.articleUrl);
     const loading = item.articleUrl === state.shelfPendingUrl;
     const problem = state.shelfProblem?.url === item.articleUrl ? state.shelfProblem.reason : "";
-    const source = item.archivedId ? "知识库全文" : item.offlineCopy ? "可离线" : "仅链接";
+    const source = item.offlineCopy ? "可离线" : item.archivedId ? "知识库全文" : "仅链接";
     const progress = Number(item.progressPercent) || 0;
     const detail = [item.siteTitle || item.siteDomain || "来源未知", formatShelfTime(item.updatedAt), source, progress > 0 ? `已读 ${progress}%` : ""].filter(Boolean).join(" · ");
     return `

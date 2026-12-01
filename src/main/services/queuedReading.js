@@ -8,7 +8,6 @@ function createQueuedReading({ database, cache, extract }) {
     if (!item) return { reason: "unlisted" };
     const resume = database.getReadingPosition(item.articleUrl)
       || (item.anchor ? { anchor: item.anchor, progressPercent: item.progressPercent } : null);
-    if (item.archivedId) return { archivedId: item.archivedId };
     const stored = database.getQueuedCopy(item.articleUrl);
     if (stored) {
       try { database.touchRecent({ ...item, ...resume }); }
@@ -16,6 +15,9 @@ function createQueuedReading({ database, cache, extract }) {
       return { ...stored, resume, offlineCopy: true };
     }
 
+    // The downloaded snapshot owns this queue entry and its reading place. A
+    // URL-only library match is a fallback for entries without a saved body.
+    if (item.archivedId) return { archivedId: item.archivedId };
     try {
       const cached = await cache?.getArticle(item.articleUrl);
       if (!cached && offline) return { reason: "needs-network" };

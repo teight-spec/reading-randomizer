@@ -57,7 +57,7 @@ module.exports = function registerQueuedReadingTests({ test, fs, path, os, asser
     });
   });
 
-  test("queue failure leaves saved links intact; archived and portable copies win before any request", async () => {
+  test("queue failure leaves saved links intact; link-only items can use a matching library URL", async () => {
     await withDatabase(async (db) => {
       const reader = createQueuedReading({ database: db, extract: async () => { throw new Error("synthetic failure"); } });
       assert.deepEqual(await reader.open(url), { reason: "unlisted" });
@@ -70,6 +70,43 @@ module.exports = function registerQueuedReadingTests({ test, fs, path, os, asser
       assert.deepEqual(await reader.open(url, { offline: true }), { archivedId: archive.id });
       db.removeFromShelf("later", url);
       assert.equal(db.getArticle(archive.id).title, "原文仍在");
+    });
+  });
+
+  test("restoring an older body at the same URL preserves the downloaded queue copy and each reading place", async () => {
+    await withDatabase(async (db, root) => {
+      const earlier = "旧版本开头。此处只有旧版正文。";
+      db.captureShelfLink({ articleUrl: url });
+      const firstOpen = createQueuedReading({ database: db, extract: async () => fixture });
+      assert.equal((await firstOpen.open(url)).offlineCopy, true);
+      db.recordProgress({ sessionId: "shelf:edition-b", articleUrl: url, articleTitle: fixture.title, progressPercent: 30,
+        anchor: { kind: "paragraph", paragraphIndex: 0, charOffset: 3, paragraphCount: 3, progressPercent: 30 } });
+      const before = await firstOpen.open(url, { offline: true });
+      assert.equal(before.readerArticle.textContent, fixture.textContent);
+      const place = db.getReadingPosition(url);
+      assert.equal(place.anchor.charOffset, 3);
+      assert.equal(db.restorePortableArticles([{ sourceUrl: url, title: "旧版本", text: earlier,
+        savedAt: "2026-01-01T00:00:00.000Z", place: { offset: 6, savedAt: "2026-01-02T00:00:00.000Z" } }]).added, 1);
+      const archiveId = db.listShelf("later")[0].archivedId;
+      assert.ok(archiveId);
+      db.close();
+      const reopened = new KnowledgeDatabase(root);
+      let requests = 0;
+      try {
+        const local = createQueuedReading({
+          database: reopened,
+          cache: { getArticle: async () => { requests++; } },
+          extract: async () => { requests++; throw new Error("unexpected network request"); }
+        });
+        const result = await local.open(url, { offline: true });
+        assert.equal(result.readerArticle.textContent, fixture.textContent);
+        assert.equal(result.resume.anchor.charOffset, 3);
+        assert.equal(result.offlineCopy, true);
+        const archive = [...reopened.iteratePortableArticles()].find((row) => row.sourceUrl === url);
+        assert.equal(archive.text, earlier);
+        assert.equal(archive.offset, 6);
+        assert.equal(requests, 0);
+      } finally { reopened.close(); }
     });
   });
 
