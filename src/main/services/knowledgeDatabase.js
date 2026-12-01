@@ -22,6 +22,12 @@ const READ_THRESHOLDS = {
 };
 
 const RECENT_READ_LIMIT = 50;
+// Persisted archive snapshots are normalized on ingest. Never project their full bodies in a list.
+const HAS_TEXT = "length(trim(a.content_text, char(9, 10, 13, 32))) > 0";
+const HAS_HTML = "length(trim(a.content_html, char(9, 10, 13, 32))) > 0";
+function storedTextFlags(hasText, hasHtml) {
+  return { snapshotSaved: Boolean(hasText && hasHtml), offlineReadable: Boolean(hasText), contentLabel: hasText ? null : "正文未保存" };
+}
 
 class KnowledgeDatabase {
   constructor(userDataPath, { DatabaseSyncImpl } = {}) {
@@ -83,6 +89,8 @@ class KnowledgeDatabase {
       );
       CREATE INDEX IF NOT EXISTS articles_completed_idx
         ON articles(completed_at DESC);
+      CREATE INDEX IF NOT EXISTS articles_library_page_idx
+        ON articles(completed_at DESC, id DESC);
       CREATE INDEX IF NOT EXISTS articles_status_idx
         ON articles(knowledge_status);
 
@@ -658,68 +666,74 @@ class KnowledgeDatabase {
     return true;
   }
 
+  // Legacy callers (diagnostics, exports) may still request offset pages.
   listArticles(filters = {}) {
-    const query = cleanText(filters.query || "").toLowerCase();
-    const like = `%${query}%`;
-    const category = cleanText(filters.category || "");
-    const status = cleanText(filters.status || "");
     const limit = clampInteger(filters.limit, 1, 100, 50);
-    const offset = clampInteger(filters.offset, 0, 100_000, 0);
-    const rows = this.db.prepare(`
-      SELECT
-        a.id, a.title, a.original_url AS originalUrl, a.site_title AS siteTitle,
-        a.site_domain AS siteDomain, a.completed_at AS completedAt,
-        a.active_reading_ms AS activeReadingMs, a.max_scroll_depth AS maxScrollDepth,
-        a.knowledge_status AS knowledgeStatus,
-        a.content_html AS contentHtml,
-        a.content_text AS contentText,
-        s.thesis,
-        c.slug AS categorySlug, c.name AS categoryName,
-        GROUP_CONCAT(DISTINCT t.name) AS tagNames
-      FROM articles a
-      LEFT JOIN summaries s ON s.article_id = a.id
-      LEFT JOIN article_categories ac ON ac.article_id = a.id AND ac.is_primary = 1
-      LEFT JOIN categories c ON c.id = ac.category_id
-      LEFT JOIN article_tags at ON at.article_id = a.id
-      LEFT JOIN tags t ON t.id = at.tag_id
-      WHERE (
-        ? = '' OR LOWER(a.title) LIKE ? OR LOWER(COALESCE(a.content_text, '')) LIKE ?
-        OR LOWER(COALESCE(s.thesis, '')) LIKE ?
-        OR LOWER(COALESCE(s.key_points_json, '')) LIKE ?
-        OR LOWER(COALESCE(s.evidence_json, '')) LIKE ?
-        OR LOWER(COALESCE(s.why_it_matters, '')) LIKE ?
-        OR LOWER(COALESCE(s.entities_json, '')) LIKE ?
-        OR EXISTS (
-          SELECT 1 FROM article_tags sat
-          JOIN tags st ON st.id = sat.tag_id
-          WHERE sat.article_id = a.id AND LOWER(st.name) LIKE ?
-        )
-      )
-      AND (? = '' OR c.slug = ?)
-      AND (? = '' OR a.knowledge_status = ?)
-      GROUP BY a.id
-      ORDER BY a.completed_at DESC
-      LIMIT ? OFFSET ?
-    `).all(query, like, like, like, like, like, like, like, like, category, category, status, status, limit, offset);
-    return rows.map((row) => {
-      const flags = describeSnapshot(row.contentHtml, row.contentText);
-      return {
-        ...row,
-        tags: splitTags(row.tagNames),
-        tagNames: undefined,
-        contentHtml: undefined,
-        contentText: undefined,
-        snapshotSaved: flags.snapshotSaved,
-        offlineReadable: flags.offlineReadable,
-        contentLabel: flags.contentLabel
-      };
-    });
+    return this.selectLibraryRows(filters, limit, clampInteger(filters.offset, 0, 100_000, 0));
   }
 
-  getArticle(articleId) {
+  listLibraryPage(filters = {}) {
+    const limit = clampInteger(filters.limit, 1, 100, 50);
+    const rows = this.selectLibraryRows(filters, limit + 1, 0);
+    const articles = rows.slice(0, limit);
+    const last = articles.at(-1);
+    return {
+      articles,
+      before: rows.length > limit ? { completedAt: last.completedAt, id: last.id } : null
+    };
+  }
+
+  selectLibraryRows(filters, limit, offset) {
+    const query = String(filters.query || "").trim();
+    const params = { limit, offset };
+    const conditions = [];
+    const hit = "instr(lower(a.content_text), lower(:query))";
+    if (query) {
+      params.query = query;
+      const searchable = ["a.title", "a.author", "a.site_title", "a.site_domain", "s.thesis",
+        "s.key_points_json", "s.evidence_json", "s.why_it_matters", "s.entities_json"];
+      conditions.push(`(${searchable.map((field) => `instr(lower(${field}), lower(:query)) > 0`).join(" OR ")}
+        OR ${hit} > 0 OR EXISTS (SELECT 1 FROM article_tags at JOIN tags t ON t.id = at.tag_id
+          WHERE at.article_id = a.id AND instr(lower(t.name), lower(:query)) > 0))`);
+    }
+    if (filters.category) { params.category = filters.category; conditions.push("c.slug = :category"); }
+    if (filters.status) { params.status = filters.status; conditions.push("a.knowledge_status = :status"); }
+    if (filters.before) {
+      params.date = filters.before.completedAt; params.id = filters.before.id;
+      conditions.push("(a.completed_at, a.id) < (:date, :id)");
+    }
+    const rows = this.db.prepare(`
+      SELECT a.id, a.title, a.original_url AS originalUrl, a.site_title AS siteTitle,
+             a.site_domain AS siteDomain, a.completed_at AS completedAt,
+             a.active_reading_ms AS activeReadingMs, a.max_scroll_depth AS maxScrollDepth,
+             a.knowledge_status AS knowledgeStatus, s.thesis, c.slug AS categorySlug, c.name AS categoryName,
+             ${HAS_TEXT} AS hasText, ${HAS_HTML} AS hasHtml,
+             (SELECT GROUP_CONCAT(t.name) FROM article_tags at JOIN tags t ON t.id = at.tag_id
+               WHERE at.article_id = a.id) AS tagNames,
+             ${query ? `CASE WHEN ${hit} > 0 THEN substr(a.content_text, max(${hit} - 30, 1), 126) END` : "NULL"} AS bodyExcerpt
+      FROM articles a LEFT JOIN summaries s ON s.article_id = a.id
+      LEFT JOIN article_categories ac ON ac.article_id = a.id AND ac.is_primary = 1
+      LEFT JOIN categories c ON c.id = ac.category_id
+      ${conditions.length ? "WHERE " + conditions.join(" AND ") : ""}
+      ORDER BY a.completed_at DESC, a.id DESC LIMIT :limit OFFSET :offset
+    `).all(params);
+    return rows.map(({hasText, hasHtml, tagNames, ...row}) => ({
+      ...row, tags: splitTags(tagNames), ...storedTextFlags(hasText, hasHtml)
+    }));
+  }
+
+  getLibraryText(articleId) {
+    const row = this.db.prepare("SELECT content_text AS text FROM articles WHERE id = ?").get(articleId);
+    return row?.text?.trim() ? row.text : null;
+  }
+
+  getArticle(articleId, { includeBody = true } = {}) {
     const row = this.db.prepare(`
       SELECT
-        a.*, s.thesis, s.key_points_json, s.evidence_json, s.why_it_matters,
+        a.id, a.title, a.original_url, a.site_title, a.site_domain, a.author, a.published_at, a.excerpt,
+        a.active_reading_ms, a.max_scroll_depth, a.knowledge_status, a.completed_at,
+        ${HAS_TEXT} AS hasText, ${HAS_HTML} AS hasHtml, ${includeBody ? "a.content_html, a.content_text," : ""}
+        s.thesis, s.key_points_json, s.evidence_json, s.why_it_matters,
         s.entities_json, s.model, s.generated_at,
         c.slug AS category_slug, c.name AS category_name,
         GROUP_CONCAT(DISTINCT t.name) AS tag_names
@@ -733,7 +747,7 @@ class KnowledgeDatabase {
       GROUP BY a.id
     `).get(articleId);
     if (!row) return null;
-    const flags = describeSnapshot(row.content_html, row.content_text);
+    const flags = storedTextFlags(row.hasText, row.hasHtml);
     return {
       id: row.id,
       title: row.title,
@@ -743,8 +757,7 @@ class KnowledgeDatabase {
       author: row.author,
       publishedAt: row.published_at,
       excerpt: row.excerpt,
-      contentText: row.content_text,
-      contentHtml: row.content_html,
+      ...(includeBody ? { contentText: row.content_text, contentHtml: row.content_html } : {}),
       activeReadingMs: row.active_reading_ms,
       maxScrollDepth: row.max_scroll_depth,
       knowledgeStatus: row.knowledge_status,

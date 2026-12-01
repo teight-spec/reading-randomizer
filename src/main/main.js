@@ -327,6 +327,13 @@ function registerIpcHandlers() {
     return knowledgeDatabase.listArticles(validateKnowledgeFilters(filters));
   });
 
+  handleIpc("knowledge:page", async (_event, filters) =>
+    knowledgeDatabase.listLibraryPage(validateKnowledgeFilters(filters)));
+  handleIpc("knowledge:overview", async (_event, articleId) =>
+    knowledgeDatabase.getArticle(positiveInteger(articleId, "Article ID"), { includeBody: false }));
+  handleIpc("knowledge:text", async (_event, articleId) =>
+    knowledgeDatabase.getLibraryText(positiveInteger(articleId, "Article ID")));
+
   handleIpc("knowledge:get", async (_event, articleId) => {
     return knowledgeDatabase.getArticle(positiveInteger(articleId, "Article ID"));
   });

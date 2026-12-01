@@ -71,7 +71,12 @@ function validateTranslationPayload(value) {
 
 function validateKnowledgeFilters(value) {
   const filters = value === undefined ? {} : objectValue(value, "Knowledge filters");
+  const cursor = filters.before == null ? null : objectValue(filters.before, "Library cursor");
   return {
+    ...(cursor ? { before: {
+      completedAt: boundedString(cursor.completedAt, { label: "Cursor date", maxLength: 80, required: true }),
+      id: positiveInteger(cursor.id, "Cursor ID")
+    } } : {}),
     query: boundedString(filters.query, { label: "Search query", maxLength: 500 }),
     category: boundedString(filters.category, { label: "Category", maxLength: 80 }),
     status: boundedString(filters.status, { label: "Status", maxLength: 80 }),
