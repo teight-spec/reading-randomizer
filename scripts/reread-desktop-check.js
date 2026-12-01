@@ -31,7 +31,26 @@ app.once("browser-window-created",(_ev,win)=>{
         for(let i=0;i<120;i++){if(await js(condition))return;await pause(35);}
         throw new Error("Condition not met: "+condition);
       }
-      const picture=async(name)=>{await win.webContents.capturePage(undefined,{stayHidden:true}); await pause(550); const img=await win.webContents.capturePage(undefined,{stayHidden:true});if(!img.isEmpty()) fs.writeFileSync(path.join(evidence,name+".png"),img.toPNG());};
+      // macOS can stop producing compositor frames for hidden windows. A
+      // screenshot is optional evidence, not a reason to hang the IPC test.
+      const screenshots=[];
+      let capturesAvailable=true;
+      async function capture() {
+        let timer;
+        try {
+          return await Promise.race([
+            win.webContents.capturePage(undefined,{stayHidden:true}),
+            new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("hidden compositor unavailable")),2000);})
+          ]);
+        } finally { clearTimeout(timer); }
+      }
+      async function picture(name) {
+        if (!capturesAvailable) return;
+        try {
+          await capture(); await pause(550); const img=await capture();
+          if (!img.isEmpty()) { fs.writeFileSync(path.join(evidence,name+".png"),img.toPNG()); screenshots.push(name); }
+        } catch(error) { capturesAvailable=false; console.warn("Skipped optional screenshot:",error.message); }
+      }
       stage="initial collection"; await waitFor("!!window.KnowledgeUI?.elements"); await click("#knowledgeButton");
       await waitFor("document.querySelectorAll('[data-knowledge-id]').length===40");
       for(const n of [80,120,137]){await click("[data-knowledge-next]");await waitFor(`document.querySelectorAll('[data-knowledge-id]').length===${n}`);}
@@ -57,7 +76,7 @@ app.once("browser-window-created",(_ev,win)=>{
       // Product iframe/renderer resource activity should remain local.
       const external=await js("performance.getEntriesByType('resource').map(r=>r.name).filter(url=>/^https?:/.test(url))");
       assert.deepEqual(external,[]);
-      const report={electron:process.versions.electron,platform:process.platform,articlesReached:137,bodyHits:2,scrolled,externalRendererResources:external.length,metrics,compact};
+      const report={electron:process.versions.electron,platform:process.platform,articlesReached:137,bodyHits:2,scrolled,externalRendererResources:external.length,screenshots,metrics,compact};
       fs.writeFileSync(path.join(evidence,"desktop.json"),JSON.stringify(report,null,2));console.log(JSON.stringify(report));clearTimeout(timeout);app.exit(0);
     }catch(error){fail(error);}
   });
