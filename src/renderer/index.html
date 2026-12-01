@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="./reading-loop.css">
   <link rel="stylesheet" href="./consumer-studio.css">
   <link rel="stylesheet" href="./local-intake.css">
+  <link rel="stylesheet" href="./portable-library.css">
 </head>
 <body>
   <main class="reader-app">
@@ -159,6 +160,7 @@
               <div class="local-welcome-options">
                 <button id="onboardingStartButton" class="ghost" type="button">导入 Chrome 书签…</button>
                 <button id="onboardingPacksButton" class="ghost" type="button">选择推荐来源</button>
+                <button data-library-backup="restore" class="ghost" type="button" aria-haspopup="dialog">恢复备份…</button>
                 <button id="onboardingSkipButton" class="ghost" type="button">稍后再说</button>
               </div>
             </section>
@@ -247,6 +249,7 @@
             </div>
             <div class="knowledge-header-actions">
               <button type="button" data-local-intake="compose">带一篇文章进来</button>
+              <button type="button" data-library-backup="manage" class="ghost" aria-haspopup="dialog">正文备份</button>
               <button id="closeKnowledgeButton" class="ghost">返回阅读</button>
             </div>
           </header>
@@ -391,6 +394,41 @@
           </footer>
         </section>
       </div>
+    </dialog>
+
+    <dialog id="libraryBackupDialog" class="backup-dialog" aria-labelledby="backupHeading">
+      <header class="backup-head">
+        <span>阅读知识库</span>
+        <button id="backupClose" type="button" class="ghost">关闭</button>
+      </header>
+      <section>
+        <h2 id="backupHeading" tabindex="-1">正文备份</h2>
+        <div id="backupOptions">
+          <p id="backupDescription">带走已保存的正文、标题、出处和重读位置。</p>
+          <div class="backup-actions">
+            <button type="button" id="backupExport">导出备份…</button>
+            <button type="button" id="backupChoose" class="ghost">选择备份文件…</button>
+            <input type="file" id="backupFile" accept=".json,application/json" hidden aria-label="随阅正文备份文件">
+          </div>
+          <p id="backupPrivacy" class="backup-note">不含设置、阅读历史或 AI 摘要。文件未加密，请保存在私密位置。</p>
+        </div>
+        <section id="backupPreview" hidden aria-label="恢复预览">
+          <p id="backupFileInfo" class="backup-note"></p>
+          <p id="backupSummary"></p>
+          <ul id="backupContents"></ul>
+          <p class="backup-note">只添加本地正文，不改已有文章，不进入 AI 分析。</p>
+          <div class="backup-actions">
+            <button id="backupConfirm" type="button">添加到知识库</button>
+            <button id="backupBack" class="ghost" type="button">返回</button>
+          </div>
+        </section>
+        <div id="backupResult" hidden>
+          <p id="backupResultText" role="status"></p>
+          <button id="backupView" type="button">打开知识库</button>
+        </div>
+        <p id="backupStatus" class="backup-message" role="status"></p>
+        <p id="backupError" class="backup-message" role="alert"></p>
+      </section>
     </dialog>
 
     <div id="quoteCardModal" class="studio-modal hidden" role="dialog" aria-modal="true" aria-labelledby="quoteCardModalTitle">
@@ -584,6 +622,7 @@
   <script src="./localRereader.js"></script>
   <script src="./starterEssay.js"></script>
   <script src="./localIntake.js"></script>
+  <script src="./portableLibrary.js"></script>
   <script src="./knowledgeUi.js"></script>
   <script src="./readingLoopView.js"></script>
   <script src="./nextReadingSession.js"></script>

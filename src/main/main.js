@@ -27,6 +27,7 @@ const { RuntimeDiagnosticsStore } = require("./services/runtimeDiagnosticsStore"
 const { ReadingLoopService } = require("./services/readingLoopService");
 const { ReadingInsightsService } = require("./services/readingInsights");
 const { closeKnowledgeOnQuit } = require("./services/closeKnowledgeOnQuit");
+const { createBackupController } = require("./services/portableLibrary");
 const { setBrowserDiagnosticRecorder } = require("./services/browserExtractionController");
 const {
   boundedId,
@@ -91,6 +92,7 @@ let readingInsightsService;
 let secureSettingsStore;
 let knowledgeAnalysisQueue;
 let runtimeDiagnosticsStore;
+let portableLibrary;
 let knowledgeQuitStarted = false;
 let startupFailed = false;
 
@@ -144,7 +146,10 @@ function createWindow() {
   });
 
   window.on("closed", () => {
-    if (mainWindow === window) mainWindow = null;
+    if (mainWindow === window) {
+      mainWindow = null;
+      portableLibrary?.clear();
+    }
   });
   return window.loadFile(path.join(__dirname, "../renderer/index.html"));
 }
@@ -204,6 +209,7 @@ async function startApplication() {
   translationStore = new TranslationStore(app.getPath("userData"));
   siteHealthStore = new SiteHealthStore(app.getPath("userData"));
   knowledgeDatabase = new KnowledgeDatabase(app.getPath("userData"));
+  portableLibrary = createBackupController({ database: knowledgeDatabase, saveDialog: (window, options) => dialog.showSaveDialog(window, options) });
   secureSettingsStore = new SecureSettingsStore(app.getPath("userData"), { safeStorage });
   knowledgeAnalysisQueue = new KnowledgeAnalysisQueue({
     database: knowledgeDatabase,
@@ -426,6 +432,12 @@ function registerIpcHandlers() {
 
   handleIpc("knowledge:page", async (_event, filters) =>
     knowledgeDatabase.listLibraryPage(validateKnowledgeFilters(filters)));
+  // The only write path is a native destination picker. The renderer never supplies a path.
+  // Imports receive the selected bytes, not permission to read arbitrary local files.
+  handleIpc("libraryBackup:export", async () => portableLibrary.export(mainWindow));
+  handleIpc("libraryBackup:prepare", async (_event, bytes) => portableLibrary.prepare(bytes));
+  handleIpc("libraryBackup:apply", async (_event, token) => portableLibrary.apply(boundedString(token, { label: "Backup token", maxLength: 64 })));
+  handleIpc("libraryBackup:discard", async () => { portableLibrary.clear(); return true; });
   handleIpc("knowledge:overview", async (_event, articleId) =>
     knowledgeDatabase.getArticle(positiveInteger(articleId, "Article ID"), { includeBody: false }));
   handleIpc("knowledge:text", async (_event, articleId) =>

@@ -463,6 +463,13 @@ async function boot() {
     },
     notify: showToast
   });
+  window.LibraryBackup?.configure({
+    openLibrary: async () => {
+      prepareKnowledgeView();
+      await window.KnowledgeUI?.open();
+      document.getElementById("knowledgeSearchInput")?.focus();
+    }
+  });
   window.QuoteCardStudio?.configure?.({ onStatus: showToast });
   window.VoiceReader?.configure?.({
     getArticleElement: () => elements.readerArticle,
@@ -559,6 +566,7 @@ function handleDocumentClick(event) {
   if (button.id === "settingsBackButton") openDrawer("sources");
   if (button.dataset.localIntake === "sample") window.LocalIntake.sample();
   if (button.dataset.localIntake === "compose") window.LocalIntake.open();
+  if (button.dataset.libraryBackup) window.LibraryBackup?.open(button);
   if (button === elements.onboardingStartButton) runAction("onboarding:chooseBookmarks", chooseWelcomeBookmarks);
   if (button.id === "onboardingPacksButton") setOnboardingStep(3);
   if (button.dataset.onboardingBack === "true") setOnboardingStep(1);
@@ -630,7 +638,8 @@ function handleDocumentChange(event) {
 }
 
 function isReaderVisible() {
-  if (elements.drawer?.open || window.LocalIntake?.isOpen?.() || isInsightsOpen() || window.QuoteCardStudio?.isOpen?.()) return false;
+  if (elements.drawer?.open || window.LocalIntake?.isOpen?.() || window.LibraryBackup?.isOpen?.()
+      || isInsightsOpen() || window.QuoteCardStudio?.isOpen?.()) return false;
   return window.ReadingAnchor.isReaderShortcutEnabled({
     readerVisible: !elements.readerModeView.classList.contains("hidden"),
     libraryOpen: isLibraryOpen(),
@@ -641,7 +650,7 @@ function isReaderVisible() {
 }
 
 function handleReadingShortcut(event) {
-  if (elements.drawer?.open || window.LocalIntake?.isOpen?.()) return;
+  if (elements.drawer?.open || window.LocalIntake?.isOpen?.() || window.LibraryBackup?.isOpen?.()) return;
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   if (event.key === "Escape" && state.zenMode && !window.QuoteCardStudio?.isOpen?.()) {
     event.preventDefault();

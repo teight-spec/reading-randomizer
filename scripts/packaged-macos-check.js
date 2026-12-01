@@ -7,6 +7,8 @@ const { once } = require("node:events");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { DatabaseSync } = require("node:sqlite");
 const { SiteStore } = require("../src/main/services/siteStore");
+const { KnowledgeDatabase } = require("../src/main/services/knowledgeDatabase");
+const { createBackupController } = require("../src/main/services/portableLibrary");
 const manifest = require("../package.json");
 
 const title = "盐渍海风与站台";
@@ -117,8 +119,14 @@ async function connect(app) {
     await command("Input.dispatchKeyEvent", { type: "keyDown", ...event, ...(key === "Enter" ? { text: "\r", unmodifiedText: "\r" } : {}) });
     await command("Input.dispatchKeyEvent", { type: "keyUp", ...event });
   };
+  async function selectFile(selector, file) {
+    const { root } = await command("DOM.getDocument", { depth: 0 });
+    const { nodeId } = await command("DOM.querySelector", { nodeId: root.nodeId, selector });
+    assert.ok(nodeId, "File chooser input is present");
+    await command("DOM.setFileInputFiles", { nodeId, files: [file] });
+  }
   await wait("bundled renderer and sandboxed preload", "document.readyState === 'complete' && !!window.readerApi");
-  return { command, js, wait, click, press, page };
+  return { command, js, wait, click, press, selectFile, page };
 }
 
 async function waitExit(app, label, limit = 7_000) {
@@ -279,11 +287,79 @@ async function main() {
     assert.deepEqual(await fs.readFile(damagedDb), syntheticCorruption);
     await quit(damaged, false);
 
+    stage = "from a saved backup to an independent offline library";
+    const sourceDir = path.join(root, "backup-source");
+    const newProfile = path.join(root, "backup-destination");
+    await fs.mkdir(newProfile, { mode: 0o700 });
+    const archiveFile = path.join(root, "fixture-library-backup.json");
+    const invalidFile = path.join(root, "unreadable-backup.json");
+    const backupTitle = "夜渡后未完的一页", exactQuote = "银色印记 ζ882";
+    const backupText = body.replace(phrase, exactQuote);
+    const place = backupText.indexOf("第 31 段。");
+    const original = new KnowledgeDatabase(sourceDir);
+    try {
+      const saved = original.saveLocalArticle({ title: backupTitle, text: backupText, sourceUrl: "https://portable.invalid/edition" });
+      const revision = original.openSavedReread(saved.id).revision;
+      original.saveRereadPlace(saved.id, { revision, offset: place });
+      const exporter = createBackupController({ database: original,
+        saveDialog: async () => ({ canceled: false, filePath: archiveFile }) });
+      assert.equal((await exporter.export()).count, 1);
+      // Prove the portable file, not the original database, is what brings the text back.
+      original.removeLocalArticle(saved.id);
+      assert.equal(original.getStats().total, 0);
+    } finally { original.close(); }
+    await fs.writeFile(invalidFile, "not an offline library backup");
+    const restored = open(newProfile);
+    page = await connect(restored);
+    await page.command("Emulation.setFocusEmulationEnabled", { enabled: true });
+    const launchRestore = '[data-library-backup="restore"]';
+    const launchBackup = '[data-library-backup="manage"]';
+    await page.wait("restore is discoverable from clean first launch", `Boolean(document.querySelector(${JSON.stringify(launchRestore)})?.getClientRects().length)`);
+    await page.click(launchRestore);
+    await page.wait("native backup dialog sets focus", "document.querySelector('#libraryBackupDialog').open && document.activeElement.id==='backupChoose'");
+    await page.selectFile("#backupFile", invalidFile);
+    await page.wait("invalid input offers a recoverable error", "document.querySelector('#backupError').textContent.includes('不是可读取')");
+    await page.selectFile("#backupFile", archiveFile);
+    await page.wait("valid file can be inspected without changing the library", "document.querySelector('#backupSummary').textContent.includes('将添加 1 篇') && !document.querySelector('#backupPreview').hidden");
+    assert.match(await page.js("document.querySelector('#backupFileInfo').textContent"), /fixture-library-backup\.json/);
+    assert.ok(await page.js("document.querySelector('#libraryBackupDialog').getBoundingClientRect().width < innerWidth"));
+    assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 0);
+    await page.press("Escape", "Escape", 27);
+    await page.wait("escape cancels and returns focus", "document.activeElement.dataset.libraryBackup==='restore' && !document.querySelector('#libraryBackupDialog').open");
+    assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 0);
+    await page.click(launchRestore);
+    await page.selectFile("#backupFile", archiveFile);
+    await page.wait("preview waits for consent", "!document.querySelector('#backupPreview').hidden && !document.querySelector('#backupConfirm').disabled");
+    await page.click("#backupConfirm");
+    await page.wait("explicit restoration completes", "document.querySelector('#backupResultText').textContent.includes('已恢复 1 篇')");
+    await page.click("#backupView");
+    await page.wait("reader lands at searchable knowledge", "document.activeElement.id==='knowledgeSearchInput' && !!document.querySelector('[data-knowledge-id]')");
+    const imported = (await page.js("window.readerApi.listLibraryPage({})")).articles[0];
+    assert.equal(imported.title, backupTitle);
+    assert.equal(imported.originalUrl, "https://portable.invalid/edition");
+    assert.equal(await page.js(`window.readerApi.openSavedReread(${imported.id}).then(r=>r.savedOffset)`), place);
+    await page.js(`(() => { const input = document.querySelector('#knowledgeSearchInput'); input.value = ${JSON.stringify(exactQuote)}; input.dispatchEvent(new Event('input', { bubbles:true })); })()`);
+    await page.wait("restored original wording is searchable", `document.querySelector('.knowledge-match mark')?.textContent===${JSON.stringify(exactQuote)}`);
+    await page.click('[data-knowledge-action="read"]');
+    await page.wait("restored excerpt opens at the exact text", `document.querySelector('#rereaderBody mark')?.textContent===${JSON.stringify(exactQuote)}`);
+    await page.click("#closeRereader");
+    await page.click(launchBackup);
+    await page.selectFile("#backupFile", archiveFile);
+    await page.wait("the backup cannot duplicate restored copy", "document.querySelector('#backupSummary').textContent.includes('都已经在知识库') && document.querySelector('#backupConfirm').hidden");
+    assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 1);
+    assert.equal(await page.js("performance.getEntriesByType('resource').filter(({name})=>/^https?:/.test(name)).length"), 0);
+    await quit(restored);
+    const newDb = new DatabaseSync(path.join(newProfile, "reading-knowledge.db"), { readOnly: true });
+    try { assert.equal(newDb.prepare("SELECT count(*) AS n FROM analysis_jobs").get().n, 0); }
+    finally { newDb.close(); }
+
     console.log(JSON.stringify({ gate: "packaged-macos", format: supplied.endsWith(".dmg") ? "disk-image" : "app-bundle",
       macos: mac("sw_vers", ["-productVersion"]), arch: process.arch, appVersion: manifest.version, codesign: "strict-verified",
       separateInstallLocation: true, firstLaunch: true, keyboardSettings: true, sameProfileSingleOwner: true,
       saveOnWindowClose: true, reopenFromDuplicate: true, preferencesAfterMove: true, offlineExactTextRecovery: true,
-      externalRendererResources: 0, analysisJobs: 0, damagedDatabasePreserved: true }, null, 2));
+      externalRendererResources: 0, analysisJobs: 0, damagedDatabasePreserved: true,
+      portability: { fileExported: true, filePickerIntoCleanApp: true, invalidFileRejected: true, cancelDidNotWrite: true,
+        findOriginalOffline: true, samePosition: true, duplicateDoesNotWrite: true, manualNativeSaveDialog: false } }, null, 2));
   } catch (error) {
     for (const app of [...applications].slice(-2)) console.error(app.logs().slice(-4000));
     throw new Error(`${stage}: ${error.message}`, { cause: error });

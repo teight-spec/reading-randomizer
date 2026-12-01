@@ -99,6 +99,8 @@ class KnowledgeDatabase {
         ON articles(completed_at DESC, id DESC);
       CREATE INDEX IF NOT EXISTS articles_status_idx
         ON articles(knowledge_status);
+      CREATE INDEX IF NOT EXISTS articles_portable_identity_idx
+        ON articles(original_url, content_hash);
 
       CREATE TABLE IF NOT EXISTS reread_places (
         article_id INTEGER PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE,
@@ -704,6 +706,74 @@ class KnowledgeDatabase {
   removeLocalArticle(id) {
     const result = this.db.prepare("DELETE FROM articles WHERE id = ? AND knowledge_status = 'local_only'").run(id);
     return result.changes > 0;
+  }
+
+  countPortableArticles() {
+    const { ready, total } = this.db.prepare(`
+      SELECT COALESCE(SUM(CASE WHEN ${HAS_TEXT} THEN 1 ELSE 0 END), 0) AS ready, COUNT(*) AS total
+      FROM articles a
+    `).get();
+    return { ready, omitted: total - ready };
+  }
+
+  iteratePortableArticles() {
+    return this.db.prepare(`
+      SELECT a.title, a.original_url AS sourceUrl, a.content_text AS text, a.content_hash AS hash,
+             a.completed_at AS savedAt, p.revision, p.text_offset AS offset, p.updated_at AS placeSavedAt
+      FROM articles a LEFT JOIN reread_places p ON p.article_id = a.id
+      WHERE ${HAS_TEXT} ORDER BY a.completed_at, a.id
+    `).iterate();
+  }
+
+  portabilityMatchQuery() {
+    return this.db.prepare(`
+      SELECT id FROM articles WHERE original_url = ? AND (content_hash = ? OR content_hash IS NULL)
+        AND content_text = ? LIMIT 1
+    `);
+  }
+
+  previewPortableArticles(entries) {
+    const exists = this.portabilityMatchQuery();
+    const seen = new Set();
+    const titles = [];
+    let added = 0;
+    for (const entry of entries) {
+      const hash = hashText(entry.text);
+      const identity = JSON.stringify([entry.sourceUrl, hash]);
+      if (seen.has(identity) || exists.get(entry.sourceUrl, hash, entry.text)) continue;
+      seen.add(identity);
+      added++;
+      if (titles.length < 3) titles.push(entry.title);
+    }
+    return { added, skipped: entries.length - added, titles };
+  }
+
+  restorePortableArticles(entries) {
+    return this.transaction(() => {
+      const exists = this.portabilityMatchQuery();
+      const insert = this.db.prepare(`
+        INSERT INTO articles (canonical_url, original_url, title, site_title, site_domain,
+                              content_text, content_hash, completed_at, created_at, updated_at, knowledge_status)
+        VALUES (?, ?, ?, '本地恢复', ?, ?, ?, ?, ?, ?, 'local_only')
+        ON CONFLICT(canonical_url) DO NOTHING
+      `);
+      const savePlace = this.db.prepare(`
+        INSERT INTO reread_places (article_id, revision, text_offset, updated_at) VALUES (?, ?, ?, ?)
+      `);
+      let added = 0;
+      const restoredAt = nowIso();
+      for (const entry of entries) {
+        const contentHash = hashText(entry.text);
+        if (exists.get(entry.sourceUrl, contentHash, entry.text)) continue;
+        const identity = hashText(JSON.stringify([entry.sourceUrl, contentHash]));
+        const result = insert.run(`urn:suiyue:portable:${identity}`, entry.sourceUrl, entry.title, safeHost(entry.sourceUrl),
+          entry.text, contentHash, entry.savedAt, restoredAt, restoredAt);
+        if (!result.changes) continue;
+        if (entry.place) savePlace.run(result.lastInsertRowid, contentHash, entry.place.offset, entry.place.savedAt);
+        added++;
+      }
+      return { added, skipped: entries.length - added };
+    });
   }
 
   // Legacy callers (diagnostics, exports) may still request offset pages.
