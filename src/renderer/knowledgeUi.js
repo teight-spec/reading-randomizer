@@ -112,7 +112,8 @@
         throw error;
       }
       state.rows=rows; state.before=before;
-      e.stats.textContent=`已收录 ${stats.total} 篇 · 已分析 ${stats.analyzed} 篇 · 待分析 ${stats.pending} 篇`;
+      e.stats.textContent = `已收录 ${stats.total} 篇 · 已分析 ${stats.analyzed} 篇 · 待分析 ${stats.pending} 篇`
+        + (stats.localImports ? ` · 本地导入 ${stats.localImports} 篇` : "");
       this.drawList(); e.list.scrollTop=scroll;
       this.loadLatest(epoch);
       const id = rows.some(r=>r.id===preferred)?preferred:rows[0]?.id;
@@ -194,7 +195,29 @@
       const button=event.target.closest("button[data-knowledge-action]"), a=state.article;
       if(!button || !a) return;
       const epoch=state.selectionEpoch;
-      if(button.dataset.knowledgeAction==="source") return window.readerApi.openExternalArticle(a.originalUrl);
+      if (button.dataset.knowledgeAction === "source" && a.originalUrl) return window.readerApi.openExternalArticle(a.originalUrl);
+      if (a.knowledgeStatus === "local_only") {
+        const action = button.dataset.knowledgeAction;
+        const confirmation = this.elements.detail.querySelector("[data-local-remove-confirmation]");
+        if (action === "remove-local") {
+          confirmation.hidden = false;
+          confirmation.querySelector("button").focus();
+          return;
+        }
+        if (action === "cancel-remove-local") {
+          confirmation.hidden = true;
+          this.elements.detail.querySelector('[data-knowledge-action="remove-local"]').focus();
+          return;
+        }
+        if (action === "confirm-remove-local") {
+          const removed = await window.readerApi.removeLocalArticle(a.id);
+          if (epoch === state.selectionEpoch && removed) {
+            state.options?.setStatus?.("已移除这篇本地副本。");
+            await this.refresh({keepPages:true});
+          }
+          return;
+        }
+      }
       if(button.dataset.knowledgeAction==="retry") {
         await window.readerApi.retryKnowledgeAnalysis(a.id);
         if(epoch===state.selectionEpoch) { state.options?.setStatus?.("已重新加入分析队列。"); await this.refresh({keepPages:true}); }
@@ -335,24 +358,25 @@
         if (article.hasRereadPlace) actions += '<button class="ghost" data-knowledge-action="continue">上次位置</button>';
       }
     }
-    actions += '<button class="ghost" data-knowledge-action="source">前往原网站 ↗</button>';
+    if (article.originalUrl) actions += '<button class="ghost" data-knowledge-action="source">打开出处链接 ↗</button>';
     if (article.knowledgeStatus === "analysis_failed") actions += '<button class="ghost" data-knowledge-action="retry">重新分析</button>';
     return actions;
   }
 
   function renderDetail(article, categories, matched) {
+    const local = article.knowledgeStatus === "local_only";
     return `
       <header class="knowledge-detail-head">
         <span class="eyebrow">${escapeHtml(article.siteTitle || article.siteDomain || "阅读记录")}</span>
         <h2>${escapeHtml(article.title)}</h2>
         <div class="knowledge-detail-meta">
-          <span>${formatDate(article.completedAt)}</span>
+          <span>${local ? "收录于 " : ""}${formatDate(article.completedAt)}</span>
           ${article.activeReadingMs>0 ? `<span>${formatDuration(article.activeReadingMs)}</span>` : ""}
-          <span>阅读深度 ${Math.round(Number(article.maxScrollDepth || 0) * 100)}%</span>
+          ${local ? "" : `<span>阅读深度 ${Math.round(Number(article.maxScrollDepth || 0) * 100)}%</span>`}
         </div>
         <div class="button-row" data-reread-actions>${renderActions(article, matched)}</div>
       </header>
-      ${article.thesis ? `
+      ${local ? '<section class="local-file-note"><strong>仅本机正文</strong><p>你手动收录的副本，不会进入 AI 分析队列。</p></section>' : article.thesis ? `
         <section class="knowledge-summary-card">
           <span class="eyebrow">核心主旨</span>
           <p class="knowledge-thesis">${escapeHtml(article.thesis)}</p>
@@ -380,6 +404,16 @@
         </label>
         <button type="submit">保存</button>
       </form>
+      ${local ? `<div class="local-file-actions">
+        <button class="ghost" data-knowledge-action="remove-local">移除本地副本…</button>
+        <div data-local-remove-confirmation hidden>
+          <p>将从本机知识库移除这篇文章及其续读位置，不会修改原文件或网站。</p>
+          <div class="button-row">
+            <button class="ghost" data-knowledge-action="cancel-remove-local">保留</button>
+            <button data-knowledge-action="confirm-remove-local">确认移除</button>
+          </div>
+        </div>
+      </div>` : ""}
     `;
   }
 
@@ -388,7 +422,8 @@
       analyzed: "已分析",
       pending_analysis: "等待 AI 分析",
       analysis_failed: "分析失败",
-      content_missing: "正文未保存"
+      content_missing: "正文未保存",
+      local_only: "本地导入"
     })[status] || status || "已收录";
   }
 

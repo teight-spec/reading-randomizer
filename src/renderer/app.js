@@ -141,7 +141,6 @@ const elements = {
   onboardingFoldersCancelButton: document.querySelector("#onboardingFoldersCancelButton"),
   onboardingFoldersEyebrow: document.querySelector("#onboardingFoldersEyebrow"),
   onboardingFoldersTitle: document.querySelector("#onboardingFoldersTitle"),
-  onboardingDots: document.querySelector(".onboarding-dots"),
   onboardingStepWelcome: document.querySelector("#onboardingStepWelcome"),
   onboardingStepFolders: document.querySelector("#onboardingStepFolders"),
   onboardingStepPacks: document.querySelector("#onboardingStepPacks"),
@@ -451,6 +450,14 @@ async function boot() {
     },
     setStatus: showToast
   });
+  window.LocalIntake?.configure({
+    save: (item) => window.readerApi.saveLocalArticle(item),
+    openSaved: async (id) => {
+      prepareKnowledgeView();
+      if (!await window.KnowledgeUI.openArticleInRereader(id)) throw new Error("Saved article is unavailable");
+    },
+    notify: showToast
+  });
   window.QuoteCardStudio?.configure?.({ onStatus: showToast });
   window.VoiceReader?.configure?.({
     getArticleElement: () => elements.readerArticle,
@@ -469,6 +476,17 @@ async function boot() {
   const onboarding = await window.readerApi.getOnboardingState?.();
   if (onboarding?.show) {
     showOnboarding(onboarding, "first-run");
+    return;
+  }
+  if (onboarding?.siteCount === 0 && onboarding?.hasArchive) {
+    // Do not toggle back out when the reader already navigated here during startup.
+    const alreadyNavigated = window.KnowledgeUI?.isOpen?.() || isLibraryOpen() || isShelfOpen()
+      || isInsightsOpen() || window.LocalIntake?.isOpen?.();
+    renderEmptyLibrary("还没有阅读来源，你仍然可以带一篇文章进来。");
+    if (!alreadyNavigated) {
+      prepareKnowledgeView();
+      await window.KnowledgeUI?.open();
+    }
     return;
   }
   await startReadingLoop();
@@ -528,7 +546,11 @@ function handleDocumentClick(event) {
   if (button === elements.sourceManagerButton) openDrawer("sources");
   if (button === elements.originalButton) runAction("article:openOriginal", openOriginal);
   if (button === elements.aiSettingsButton) openDrawer("ai");
-  if (button === elements.onboardingStartButton) setOnboardingStep(2);
+  if (button.dataset.localIntake === "sample") window.LocalIntake.sample();
+  if (button.dataset.localIntake === "compose") window.LocalIntake.open();
+  if (button === elements.onboardingStartButton) runAction("onboarding:chooseBookmarks", chooseWelcomeBookmarks);
+  if (button.id === "onboardingPacksButton") setOnboardingStep(3);
+  if (button.dataset.onboardingBack === "true") setOnboardingStep(1);
   if (button === elements.onboardingSkipButton) runAction("onboarding:skip", skipOnboarding);
   if (button === elements.onboardingFoldersNextButton) runAction("onboarding:folders", advanceFromFolderStep);
   if (button === elements.onboardingFoldersCancelButton) showReader();
@@ -591,7 +613,7 @@ function handleDocumentChange(event) {
 }
 
 function isReaderVisible() {
-  if (isInsightsOpen() || window.QuoteCardStudio?.isOpen?.()) return false;
+  if (window.LocalIntake?.isOpen?.() || isInsightsOpen() || window.QuoteCardStudio?.isOpen?.()) return false;
   return window.ReadingAnchor.isReaderShortcutEnabled({
     readerVisible: !elements.readerModeView.classList.contains("hidden"),
     libraryOpen: isLibraryOpen(),
@@ -602,6 +624,7 @@ function isReaderVisible() {
 }
 
 function handleReadingShortcut(event) {
+  if (window.LocalIntake?.isOpen?.()) return;
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   if (event.key === "Escape" && state.zenMode && !window.QuoteCardStudio?.isOpen?.()) {
     event.preventDefault();
@@ -892,19 +915,19 @@ async function toggleKnowledgeView() {
     showReader();
     return;
   }
-  window.VoiceReader?.stop?.({ silent: true });
-  setZenMode(false);
+  prepareKnowledgeView();
+  await window.ReaderProgressTracker?.flush();
+  await window.KnowledgeUI?.open();
+}
+
+function prepareKnowledgeView() {
   forceCloseQuickTranslate();
   closeDrawer();
-  await window.ReaderProgressTracker?.flush();
   elements.libraryView?.classList.add("hidden");
   elements.shelfView?.classList.add("hidden");
-  elements.insightsView?.classList.add("hidden");
   elements.onboardingView?.classList.add("hidden");
   elements.libraryButton?.classList.remove("active");
   elements.shelfButton?.classList.remove("active");
-  elements.insightsButton?.classList.remove("active");
-  await window.KnowledgeUI?.open();
 }
 
 function getReadingTrackerContext() {
@@ -1394,7 +1417,10 @@ function renderEmptyLibrary(message) {
     <div class="empty-state">
       <h1>从一篇好文章开始。</h1>
       <p>${escapeHtml(message)}</p>
-      <p>打开<strong>来源管理</strong>，导入 Chrome 书签文件夹，或添加一个新网站。</p>
+      <div class="onboarding-actions">
+        <button data-local-intake="compose" type="button">带一篇文章进来</button>
+        <button data-local-intake="sample" class="ghost" type="button">离线读一篇</button>
+      </div>
     </div>
   `;
 }
@@ -1559,9 +1585,17 @@ async function addSite(event) {
   setStatus("网站已添加到资料库。");
 }
 
+async function chooseWelcomeBookmarks() {
+  const folders = await window.readerApi.getBookmarkFolders();
+  showOnboarding({ ...state.onboarding, ...folders }, "first-run");
+  setOnboardingStep(2);
+}
+
 async function importChromeSites() {
-  const onboarding = await window.readerApi.getOnboardingState();
-  showOnboarding(onboarding, "settings");
+  const [onboarding, folders] = await Promise.all([
+    window.readerApi.getOnboardingState(), window.readerApi.getBookmarkFolders()
+  ]);
+  showOnboarding({ ...onboarding, ...folders }, "settings");
 }
 
 async function refreshCacheUsage() {
@@ -1604,7 +1638,7 @@ async function refreshIssueNumber() {
   if (!elements.issueNumber || !window.readerApi.getKnowledgeStats) return;
   try {
     const stats = await window.readerApi.getKnowledgeStats();
-    elements.issueNumber.textContent = `第 ${Math.max(1, Number(stats.total || 0) + 1)} 期`;
+    elements.issueNumber.textContent = `第 ${Math.max(1, Number(stats.total || 0) - Number(stats.localImports || 0) + 1)} 期`;
   } catch {
     elements.issueNumber.textContent = "今日阅读";
   }
@@ -2194,12 +2228,12 @@ function showOnboarding(onboarding, mode) {
     elements.bookmarkFolderHint.classList.toggle("hidden", !showHint);
   }
   const settingsMode = mode === "settings";
-  elements.onboardingDots?.classList.toggle("hidden", settingsMode);
   elements.onboardingFoldersEyebrow?.classList.toggle("hidden", settingsMode);
   if (elements.onboardingFoldersTitle) {
     elements.onboardingFoldersTitle.textContent = settingsMode ? "导入书签" : "选择书签文件夹";
   }
   elements.onboardingFoldersCancelButton?.classList.toggle("hidden", !settingsMode);
+  elements.onboardingStepFolders?.querySelector("[data-onboarding-back]")?.classList.toggle("hidden", settingsMode);
   if (elements.onboardingFoldersNextButton) {
     elements.onboardingFoldersNextButton.textContent = settingsMode ? "导入所选文件夹" : "下一步";
   }
@@ -2212,9 +2246,7 @@ function setOnboardingStep(step) {
   elements.onboardingStepWelcome?.classList.toggle("hidden", step !== 1);
   elements.onboardingStepFolders?.classList.toggle("hidden", step !== 2);
   elements.onboardingStepPacks?.classList.toggle("hidden", step !== 3 || state.onboardingMode === "settings");
-  document.querySelectorAll("[data-onboarding-dot]").forEach((dot) => {
-    dot.classList.toggle("active", Number(dot.dataset.onboardingDot) === step);
-  });
+
 }
 
 function renderOnboardingFolders() {

@@ -16,6 +16,7 @@
     "test:local-reader-desktop": "electron scripts/reread-desktop-check.js",
     "test:local-reader-continuation": "node scripts/reread-continuation-check.js",
     "test:consumer-desktop": "electron scripts/consumer-desktop-check.js",
+    "test:first-value-desktop": "node scripts/first-value-desktop-check.js",
     "pack:mac": "electron-builder --mac dir --publish never",
     "dist:mac": "electron-builder --mac dmg zip --publish never",
     "launcher:mac": "node scripts/create-mac-launcher.js",

@@ -1,0 +1,72 @@
+.local-welcome h1, .local-intake h2 {
+  font-family: "Songti SC", "STSong", Georgia, serif;
+  font-weight: 560;
+  line-height: 1.23;
+}
+.local-welcome h1 { font-size: clamp(2.25rem, 5vw, 4.15rem); margin: .3em 0 .35em; }
+.local-welcome > p { max-width: 30em; }
+.local-welcome-options {
+  display: flex; flex-wrap: wrap; gap: .26rem .75rem; margin-top: 1.5rem;
+  padding-top: 1rem; border-top: 1px solid var(--line);
+}
+.local-welcome-options button { font-weight: 500; }
+.knowledge-header-actions { display: flex; align-items: baseline; gap: .45rem; flex-wrap: wrap; justify-content: flex-end; }
+
+.local-intake {
+  color: var(--text); background: var(--surface-strong);
+  border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+  width: min(800px, calc(100vw - 72px)); max-height: calc(100vh - 72px); padding: 0;
+}
+.local-intake::backdrop { background: rgb(28 23 19 / 50%); }
+.local-intake [hidden] { display: none !important; }
+.intake-frame { display: flex; flex-direction: column; min-width: 0; max-height: min(820px, calc(100vh - 76px)); }
+.intake-header, .intake-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: .8rem;
+  padding: .6rem 1.3rem; border-bottom: 1px solid var(--line); background: var(--surface);
+}
+.intake-footer { border-top: 1px solid var(--line); border-bottom: 0; }
+.intake-footer p { margin: 0; color: var(--text); }
+.intake-footer small { color: var(--muted); }
+.intake-tools { display: flex; gap: .4rem; flex-shrink: 0; justify-content: flex-end; }
+#localIntakeForm { overflow: auto; padding: 1.3rem 2.4rem 1.6rem; }
+#localIntakeHeading-compose { margin: .12em 0 .3em; font-size: 2rem; }
+.intake-note { color: var(--muted); font-size: .92rem; margin: 0 0 1.3rem; }
+.intake-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: .9rem; }
+.intake-meta label, .intake-body-label { font-weight: 650; display: block; min-width: 0; }
+.intake-meta label span { font-weight: 450; color: var(--muted); margin-left: .25rem; font-size: .82rem; }
+.intake-meta input, .intake-body-label textarea { display: block; width: 100%; margin-top: .35rem; }
+.intake-body-label textarea {
+  resize: vertical; min-height: 5.5rem; max-height: 37vh;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+  padding: .7rem .8rem; font: inherit; font-weight: 450;
+}
+.intake-form-actions { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-top: .9rem; }
+.intake-form-actions button { flex-shrink: 0; }
+#localIntakeError { margin: 0; color: var(--text-strong); font-size: .9rem; }
+.local-intake [aria-invalid="true"] { border: 2px solid var(--accent); }
+.local-intake :is(button,input,textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#localIntakePreview { display: flex; flex-direction: column; min-height: 0; }
+.intake-reading { overflow: auto; min-height: 0; overscroll-behavior: contain; }
+.intake-reading .local-reader-paper { max-width: min(100%, 695px); padding: 2rem 2.4rem 1.2rem; }
+.intake-reading h2 { margin: .35em 0 .8em; }
+@media (max-width: 740px) {
+  .local-intake { width: calc(100vw - 28px); }
+  #localIntakeForm { padding-inline: 1.2rem; }
+  .intake-meta { grid-template-columns: 1fr; gap: .55rem; }
+  .intake-footer { flex-wrap: wrap; }
+}
+.local-file-note { padding: 1rem 0 .65rem; color: var(--muted); }
+.local-file-note strong { color: var(--text-strong); }
+.local-file-note p { margin: .3em 0 0; }
+.local-file-actions { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+.local-file-actions [hidden] { display: none; }
+.local-file-actions p { color: var(--muted); margin: .3rem 0 .65rem; }
+
+/* The window already enforces its desktop minimum; the content viewport is
+   shorter than the native window. Keep first-run scroll in its own view. */
+body:has(#onboardingView:not(.hidden), #localIntakeDialog[open]) { min-width: 0; min-height: 0; overflow: hidden; }
+.source-sidebar { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+.reader-app:has(#onboardingView:not(.hidden)) .source-sidebar { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.reader-app:has(#onboardingView:not(.hidden)) #sidebarStreakPill { display: none; }
+.main-workspace:has(#onboardingView:not(.hidden)) { grid-template-rows: minmax(0, 1fr); }
+.main-workspace:has(#onboardingView:not(.hidden)) > .topbar { display: none; }

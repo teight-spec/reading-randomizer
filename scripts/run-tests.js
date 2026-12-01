@@ -1641,6 +1641,7 @@ require("./reading-marks-tests")({ test, fs, path, assert, os });
 require("./ensure-suiyue-electron-bundle-tests")({ test, fs, path, assert, os });
 require("./settings-and-next-reading-tests")({ test, fs, path, assert, os });
 require("./reliability-batch2-tests")({ test, fs, path, assert, os });
+require("./local-intake-tests")({ test,fs,path,assert,os });
 require("./rereading-continuation-tests")({test,fs,path,assert,os});
 require("./local-rereading-ui-tests")({test,fs,path,assert,os});
 require("./local-rereading-tests")({test,fs,path,assert,os});

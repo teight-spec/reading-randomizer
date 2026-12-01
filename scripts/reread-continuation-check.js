@@ -79,7 +79,7 @@ if (!process.versions.electron) {
       }
       const result = await (async () => {
         await until("!!window.KnowledgeUI?.elements");
-        await click("#knowledgeButton");
+        await js('if (!window.KnowledgeUI.isOpen()) document.querySelector("#knowledgeButton").click();');
         await until("document.querySelectorAll('[data-knowledge-id]').length===40");
         const scrollOpen = "document.getElementById('rereaderScroll')";
         const title = "追着潮汐的灯塔";

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="./refined.css">
   <link rel="stylesheet" href="./reading-loop.css">
   <link rel="stylesheet" href="./consumer-studio.css">
+  <link rel="stylesheet" href="./local-intake.css">
 </head>
 <body>
   <main class="reader-app">
@@ -147,28 +148,30 @@
 
         <section id="onboardingView" class="onboarding-view hidden">
           <div class="onboarding-card">
-            <div class="onboarding-dots" aria-hidden="true">
-              <span data-onboarding-dot="1"></span>
-              <span data-onboarding-dot="2"></span>
-              <span data-onboarding-dot="3"></span>
-            </div>
-            <section id="onboardingStepWelcome" class="onboarding-step">
-              <span class="eyebrow">开始使用</span>
-              <h1>欢迎来到随阅</h1>
-              <p>选择 Chrome 书签文件夹，或加上推荐来源。用来练英语，也用来沉淀知识。</p>
+            <section id="onboardingStepWelcome" class="onboarding-step local-welcome">
+              <span class="eyebrow">随阅 · 慢下来，读一篇</span>
+              <h1>先读一篇，<br>不必先建库。</h1>
+              <p>读一篇随阅短文，或粘贴一篇你想留住的文章。以后断网，也能凭一句话找回来。</p>
               <div class="onboarding-actions">
-                <button id="onboardingStartButton" type="button">开始</button>
-                <button id="onboardingSkipButton" class="onboarding-skip" type="button">跳过，稍后在设置里添加</button>
+                <button data-local-intake="sample" type="button">离线读一篇</button>
+                <button data-local-intake="compose" class="ghost" type="button">带一篇文章进来</button>
+              </div>
+              <div class="local-welcome-options">
+                <button id="onboardingStartButton" class="ghost" type="button">导入 Chrome 书签…</button>
+                <button id="onboardingPacksButton" class="ghost" type="button">选择推荐来源</button>
+                <button id="onboardingSkipButton" class="ghost" type="button">稍后再说</button>
               </div>
             </section>
+
             <section id="onboardingStepFolders" class="onboarding-step hidden">
-              <span id="onboardingFoldersEyebrow" class="eyebrow">第 2 步</span>
+              <span id="onboardingFoldersEyebrow" class="eyebrow">添加来源</span>
               <h1 id="onboardingFoldersTitle">选择书签文件夹</h1>
               <p id="bookmarkFolderHint" class="onboarding-hint hidden"></p>
               <div id="bookmarkFolderTree" class="bookmark-folder-tree"></div>
               <p id="bookmarkFolderSummary" class="bookmark-folder-summary">已选 0 个文件夹，共 0 个链接</p>
               <div class="onboarding-actions">
                 <button id="onboardingFoldersNextButton" type="button">下一步</button>
+                <button class="ghost" data-onboarding-back="true" type="button">返回</button>
                 <button id="onboardingFoldersCancelButton" class="ghost hidden" type="button">取消</button>
               </div>
             </section>
@@ -178,6 +181,7 @@
               <div id="sourcePackList" class="source-pack-list"></div>
               <div class="onboarding-actions">
                 <button id="onboardingFinishButton" type="button">以后再说</button>
+                <button class="ghost" data-onboarding-back="true" type="button">返回</button>
               </div>
             </section>
           </div>
@@ -241,7 +245,10 @@
                 <span>接着读</span> <strong></strong><span aria-hidden="true"> →</span>
               </button>
             </div>
-            <button id="closeKnowledgeButton" class="ghost">返回阅读</button>
+            <div class="knowledge-header-actions">
+              <button type="button" data-local-intake="compose">带一篇文章进来</button>
+              <button id="closeKnowledgeButton" class="ghost">返回阅读</button>
+            </div>
           </header>
           <div class="knowledge-filters">
             <input id="knowledgeSearchInput" type="search" maxlength="500" aria-label="搜索知识库" placeholder="搜索标题、来源、标签或正文">
@@ -254,6 +261,7 @@
               <option value="pending_analysis">等待 AI 分析</option>
               <option value="analysis_failed">分析失败</option>
               <option value="content_missing">正文缺失</option>
+              <option value="local_only">本地导入</option>
             </select>
           </div>
           <div class="knowledge-layout">
@@ -344,6 +352,46 @@
     </section>
 
     <button id="zenExitButton" class="zen-exit-pill hidden" type="button">退出专注 · Esc</button>
+
+    <dialog id="localIntakeDialog" class="local-intake" aria-labelledby="localIntakeHeading-compose">
+      <div class="intake-frame">
+        <header class="intake-header">
+          <span class="eyebrow">随阅 · 本地阅读</span>
+          <button id="localIntakeClose" class="ghost" type="button">关闭</button>
+        </header>
+        <form id="localIntakeForm" data-intake-section="compose" novalidate>
+          <h2 id="localIntakeHeading-compose" tabindex="-1">带一篇文章进来</h2>
+          <p class="intake-note">粘贴正文即可。收录前只在这次会话里保留，不会自动读取剪贴板，也不会上传。</p>
+          <div class="intake-meta">
+            <label>标题 <span>可选</span><input id="localIntakeTitle" type="text" maxlength="160" placeholder="默认取正文首行"></label>
+            <label>出处链接 <span>可选，不会访问</span><input id="localIntakeSource" type="url" maxlength="2000" placeholder="https://"></label>
+          </div>
+          <label class="intake-body-label">正文 <textarea id="localIntakeText" rows="7" maxlength="200001" spellcheck="false" aria-describedby="localIntakeError"></textarea></label>
+          <div class="intake-form-actions">
+            <p id="localIntakeError" role="alert"></p>
+            <button type="submit">打开阅读</button>
+          </div>
+        </form>
+        <section id="localIntakePreview" data-intake-section="preview" hidden>
+          <div class="intake-reading" id="localIntakeScroll" tabindex="0" aria-label="正文预览">
+            <article class="local-reader-paper">
+              <span class="eyebrow" id="localIntakeKicker"></span>
+              <h2 id="localIntakeHeading-preview" tabindex="-1"></h2>
+              <div id="localIntakeProse" class="local-reader-prose"></div>
+            </article>
+          </div>
+          <footer class="intake-footer">
+            <div><p id="localIntakeNotice" role="status"></p><small id="localIntakePrivacyNote">不上传，也不进入 AI 分析队列。</small></div>
+            <div class="intake-tools">
+              <button id="localIntakeEdit" class="ghost" type="button">返回编辑</button>
+              <button id="localIntakeKeep" type="button">收进知识库</button>
+              <button id="localIntakeAddOwn" type="button">带一篇自己的文章</button>
+              <button id="localIntakeSaved" type="button" hidden>在知识库打开</button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </dialog>
 
     <div id="quoteCardModal" class="studio-modal hidden" role="dialog" aria-modal="true" aria-labelledby="quoteCardModalTitle">
       <div id="quoteCardBackdrop" class="studio-backdrop"></div>
@@ -496,6 +544,8 @@
   <script src="./readingTracker.js"></script>
   <script src="./knowledgeCopy.js"></script>
   <script src="./localRereader.js"></script>
+  <script src="./starterEssay.js"></script>
+  <script src="./localIntake.js"></script>
   <script src="./knowledgeUi.js"></script>
   <script src="./readingLoopView.js"></script>
   <script src="./nextReadingSession.js"></script>

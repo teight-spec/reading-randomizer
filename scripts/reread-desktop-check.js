@@ -51,7 +51,7 @@ app.once("browser-window-created",(_ev,win)=>{
           if (!img.isEmpty()) { fs.writeFileSync(path.join(evidence,name+".png"),img.toPNG()); screenshots.push(name); }
         } catch(error) { capturesAvailable=false; console.warn("Skipped optional screenshot:",error.message); }
       }
-      stage="initial collection"; await waitFor("!!window.KnowledgeUI?.elements"); await click("#knowledgeButton");
+      stage="initial collection"; await waitFor("!!window.KnowledgeUI?.elements"); await js('if (!window.KnowledgeUI.isOpen()) document.querySelector("#knowledgeButton").click();');
       await waitFor("document.querySelectorAll('[data-knowledge-id]').length===40");
       for(const n of [80,120,137]){await click("[data-knowledge-next]");await waitFor(`document.querySelectorAll('[data-knowledge-id]').length===${n}`);}
       stage="archived selection";await click('[data-knowledge-id="1"]');await waitFor("document.querySelector('#knowledgeMetadataForm')?.dataset.articleId==='1'");
