@@ -778,7 +778,7 @@ class KnowledgeDatabase {
     };
   }
 
-  updateMetadata(articleId, patch = {}) {
+  updateMetadata(articleId, patch = {}, { includeBody = true } = {}) {
     return this.transaction(() => {
       const article = this.db.prepare("SELECT id FROM articles WHERE id = ?").get(articleId);
       if (!article) throw new Error("Knowledge article not found");
@@ -807,7 +807,7 @@ class KnowledgeDatabase {
         }
       }
       this.db.prepare("UPDATE articles SET updated_at = ? WHERE id = ?").run(nowIso(), articleId);
-      return this.getArticle(articleId);
+      return this.getArticle(articleId, { includeBody });
     });
   }
 

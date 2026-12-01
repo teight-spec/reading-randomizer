@@ -1744,13 +1744,21 @@ pre {
 .local-reader-find input { min-width:6rem; width:clamp(7rem,16vw,15rem); }
 .local-reader-find small { white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--muted); }
 .local-reader-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
-.local-reader-paper { width:min(100%,65ch); padding:clamp(1.5rem,4vw,3rem) 1rem; margin:auto; }
+.local-reader-paper { width:min(100%,var(--reader-width)); padding:clamp(1.5rem,4vw,3rem) 1rem; margin:auto; }
 .local-reader-paper h2 { font-family:"Songti SC","STSong",Georgia,serif; font-size:clamp(1.6rem,3.5vw,2.4rem); line-height:1.35; margin:.6em 0 1.2em; }
-.local-reader-prose { font-family:"Songti SC","Noto Serif CJK SC",Georgia,serif; font-size:18px; line-height:1.9; overflow-wrap:anywhere; }
-.local-reader-prose p { margin:0 0 1em; white-space:pre-wrap; }
+.local-reader-prose { font-family:"Songti SC","Noto Serif CJK SC",Georgia,serif; font-size:var(--reader-font-size); line-height:1.9; overflow-wrap:anywhere; }
+.local-reader-prose p { margin:0 0 .85em; white-space:normal; }
 .local-reader-prose mark { color:var(--text-strong); background:color-mix(in srgb,var(--accent) 24%,var(--surface)); border-bottom:2px solid var(--accent); }
 .local-reader-paper footer { border-top:1px solid var(--line); padding-top:1rem; margin-top:2rem; color:var(--muted); font-size:.8rem; }
 .knowledge-match { font-size:.8rem; line-height:1.5; color:var(--text); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .knowledge-match b { font-size:.72rem; color:var(--accent); margin-right:.45rem; }
 .knowledge-more { margin:.5rem auto; flex-shrink:0; }
 .knowledge-row { flex-shrink:0; }
+
+/* Current-issue controls must not act on another article from an archive. */
+.main-workspace:has(#knowledgeView:not(.hidden)) { grid-template-rows:minmax(0,1fr); }
+.main-workspace:has(#knowledgeView:not(.hidden)) > .topbar { display:none; }
+.local-reader-location { display:flex; align-items:center; min-width:0; gap:.5rem; }
+.local-reader-location button { flex-shrink:0; }
+.local-reader-location span { min-width:0; color:var(--muted); font-size:.82rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.knowledge-match mark { color:var(--accent); background:transparent; font-weight:650; }

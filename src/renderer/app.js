@@ -408,6 +408,7 @@ async function boot() {
   });
   window.KnowledgeUI?.configure({
     onOpen: () => {
+      if (!state.undoReadLater) setStatus("就绪");
       elements.todayButton?.classList.remove("active");
       elements.libraryButton?.classList.remove("active");
       window.ReaderProgressTracker?.flush();
@@ -727,7 +728,8 @@ async function applyNextReadingView(view, { savedScrollTop } = {}) {
 
   if (view.showImportGuide) {
     renderEmptyLibrary(view.notice?.message || "还没有阅读来源，请添加网站或导入书签。");
-    setStatus(view.notice?.message || "");
+    // A late home-feed result is not a problem with the on-screen archive.
+    if (!window.KnowledgeUI?.isOpen?.()) setStatus(view.notice?.message || "");
     return;
   }
 

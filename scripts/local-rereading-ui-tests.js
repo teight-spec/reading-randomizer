@@ -15,7 +15,7 @@ module.exports = function ({test, fs, path, assert, os}) {
       getKnowledgeStats:async()=>db.getStats(),getLibraryOverview:async id=>db.getArticle(id,{includeBody:false}),
       getLibraryText:async id=>{calls.read.push(id);return db.getLibraryText(id);},
       openExternalArticle:async url=>calls.open.push(url),
-      updateKnowledgeArticle:async(id,p)=>{calls.save.push(id);return db.updateMetadata(id,p);}
+      updateKnowledgeArticle:async(id,p)=>{calls.save.push(id);return db.updateMetadata(id,p,{includeBody:false});}
     };
     try {
       for(const name of ["knowledgeCopy","localRereader","knowledgeUi"]) w.eval(await fs.readFile(path.join(__dirname,`../src/renderer/${name}.js`),"utf8"));
@@ -34,7 +34,7 @@ module.exports = function ({test, fs, path, assert, os}) {
     const hits=reader.find("🎏"); assert.equal(hits.count,0);
     assert.equal(reader.find("ECHO fin").count,1);
     assert.equal(node.querySelector("mark").textContent,"ECHO FIN");
-    for(const span of local.passes(text)) assert.ok(!/[\uD800-\uDBFF]$/.test(text.slice(span.start,span.end)));
+    for(const span of local.passages(text)) assert.ok(!/[\uD800-\uDBFF]$/.test(text.slice(span.start,span.end)));
     assert.equal(node.textContent,text);
     const boundary="X".repeat(759)+"aaa"+"X".repeat(40);const r=local.mount(node,boundary);
     assert.equal(r.find("aaa").count,1); assert.equal(Array.from(node.querySelectorAll("mark")).map(m=>m.textContent).join(""),"aaa");
@@ -81,6 +81,17 @@ module.exports = function ({test, fs, path, assert, os}) {
     const pg=api.listLibraryPage; let delayed; api.listLibraryPage=async f=>{if(f.query==="旧") await new Promise(r=>delayed=r); return pg(f);};
     $("#knowledgeSearchInput").value="旧"; const a=ui.refresh(); $("#knowledgeSearchInput").value=term; const b=ui.refresh(); await b; delayed(); await a;
     assert.equal($("#knowledgeMetadataForm").dataset.articleId,"1"); assert.equal($(".knowledge-row").dataset.knowledgeId,"1");
+  }));
+  test("transient page, article and next-page errors can be retried without touching archive records",()=>fixture(async({ui,api,$,call})=>{
+    const page=api.listLibraryPage, overview=api.getLibraryOverview;
+    api.listLibraryPage=async()=>{throw new Error("local I/O paused");};
+    await ui.run(()=>ui.refresh()); assert.ok($("[data-library-retry]")); assert.equal($("#knowledgeMetadataForm"),null);
+    api.listLibraryPage=page; $("[data-library-retry]").click(); await settle(()=>!!$("#knowledgeMetadataForm"));
+    api.listLibraryPage=async()=>{throw new Error("temporary timeout");}; await ui.run(()=>ui.loadMore()); assert.equal($("[data-knowledge-next]").disabled,false);
+    api.listLibraryPage=page; await ui.loadMore();assert.equal($("#knowledgeList").querySelectorAll("[data-knowledge-id]").length,80);
+    api.getLibraryOverview=async()=>{throw new Error("unavailable");}; await ui.run(()=>ui.select(133));
+    assert.ok($("[data-overview-retry]")); api.getLibraryOverview=overview;$("[data-overview-retry]").click();
+    await settle(()=>$("#knowledgeMetadataForm")?.dataset.articleId==="133"); assert.deepEqual(call.save,[]);assert.deepEqual(call.open,[]);
   }));
   test("metadata-only results start at the top without fabricated matches, unavailable and empty searches remain usable",()=>fixture(async({ui,$})=>{
     $("#knowledgeSearchInput").value="Writer 2";await ui.refresh();await ui.select(20);

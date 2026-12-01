@@ -62,5 +62,5 @@
       step(delta) {if (offsets.length) at=(at+delta+offsets.length)%offsets.length; return paint();}
     };
   }
-  return {passes:passages, matches, fold, mount};
+  return {passages, matches, fold, mount};
 });

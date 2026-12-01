@@ -349,7 +349,8 @@ function registerIpcHandlers() {
   handleIpc("knowledge:update", async (_event, articleId, patch) => {
     return knowledgeDatabase.updateMetadata(
       positiveInteger(articleId, "Article ID"),
-      validateKnowledgePatch(patch)
+      validateKnowledgePatch(patch),
+      { includeBody: false }
     );
   });
 

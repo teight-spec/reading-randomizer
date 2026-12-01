@@ -13,7 +13,7 @@
         search:$("knowledgeSearchInput"), category:$("knowledgeCategoryFilter"), status:$("knowledgeStatusFilter"),
         stats:$("knowledgeStats"), list:$("knowledgeList"), detail:$("knowledgeDetail"), local:$("knowledgeRereader"),
         back:$("closeRereader"), find:$("rereaderFind"), prev:$("rereaderPrev"), next:$("rereaderNext"),
-        hits:$("rereaderHits"), source:$("rereaderSource"), title:$("rereaderTitle"), body:$("rereaderBody"), scroll:$("rereaderScroll")
+        hits:$("rereaderHits"), locator:$("rereaderLocator"), source:$("rereaderSource"), title:$("rereaderTitle"), body:$("rereaderBody"), scroll:$("rereaderScroll")
       };
       const e = this.elements;
       e.closeButton.addEventListener("click", () => this.close());
@@ -26,6 +26,7 @@
         clearTimeout(state.searchTimer); this.run(() => this.refresh());
       });
       e.list.addEventListener("click", event => {
+        if (event.target.closest("[data-library-retry]")) return this.run(() => this.refresh());
         if (event.target.closest("[data-knowledge-next]")) return this.run(() => this.loadMore());
         const row = event.target.closest("[data-knowledge-id]");
         if (row) this.run(() => this.select(Number(row.dataset.knowledgeId)));
@@ -75,13 +76,22 @@
       this.invalidate(); this.leaveLocal(false);
       const epoch=state.listEpoch, filter={query:e.search.value.trim(),category:e.category.value,status:e.status.value,limit:PAGE_SIZE};
       state.filter=filter;
-      const [first, stats] = await Promise.all([window.readerApi.listLibraryPage(filter),window.readerApi.getKnowledgeStats()]);
-      if(epoch!==state.listEpoch) return;
-      const rows=[...first.articles]; let before=first.before;
-      while(before && rows.length<desired) {
-        const page=await window.readerApi.listLibraryPage({...filter,before});
-        if(epoch!==state.listEpoch) return;
-        rows.push(...page.articles); before=page.before;
+      let rows, before, stats;
+      try {
+        const [first, counts] = await Promise.all([window.readerApi.listLibraryPage(filter), window.readerApi.getKnowledgeStats()]);
+        if (epoch !== state.listEpoch) return;
+        rows = [...first.articles]; before = first.before; stats = counts;
+        while (before && rows.length < desired) {
+          const page = await window.readerApi.listLibraryPage({ ...filter, before });
+          if (epoch !== state.listEpoch) return;
+          rows.push(...page.articles); before = page.before;
+        }
+      } catch (error) {
+        if (epoch !== state.listEpoch) return;
+        state.rows = []; state.before = null; state.selectedId = null;
+        e.list.innerHTML = '<div class="knowledge-empty" role="status"><strong>暂时读不到知识库</strong><button class="ghost" data-library-retry>重试</button></div>';
+        e.detail.replaceChildren();
+        throw error;
       }
       state.rows=rows; state.before=before;
       e.stats.textContent=`已收录 ${stats.total} 篇 · 已分析 ${stats.analyzed} 篇 · 待分析 ${stats.pending} 篇`;
@@ -92,7 +102,7 @@
     },
     drawList() {
       const filtered=Boolean(state.filter?.query||state.filter?.category||state.filter?.status);
-      this.elements.list.innerHTML=state.rows.length ? state.rows.map(r=>renderListItem(r,r.id===state.selectedId)).join("") : 
+      this.elements.list.innerHTML=state.rows.length ? state.rows.map(r=>renderListItem(r,r.id===state.selectedId,state.filter?.query)).join("") :
         `<div class="knowledge-empty"><strong>${filtered?"没有匹配的文章":"还没有已读文章"}</strong></div>`;
       if(state.before) this.elements.list.insertAdjacentHTML("beforeend", '<button class="ghost knowledge-more" data-knowledge-next>加载较早的文章</button>');
     },
@@ -117,7 +127,13 @@
       });
       const detail=this.elements.detail;
       detail.innerHTML='<div class="knowledge-empty" role="status">正在打开…</div>';
-      const article=await window.readerApi.getLibraryOverview(articleId);
+      let article;
+      try { article = await window.readerApi.getLibraryOverview(articleId); }
+      catch (error) {
+        if (epoch !== state.selectionEpoch || list !== state.listEpoch) return;
+        detail.innerHTML = '<div class="knowledge-empty" role="status"><strong>这篇资料暂时打不开</strong><button class="ghost" data-overview-retry>重试</button></div>';
+        throw error;
+      }
       if(epoch!==state.selectionEpoch||list!==state.listEpoch) return;
       if(!article){this.renderEmptyDetail(true); return;}
       state.article=article;
@@ -133,6 +149,7 @@
       }
     },
     async handleDetailClick(event) {
+      if (event.target.closest("[data-overview-retry]") && state.selectedId) return this.select(state.selectedId);
       const button=event.target.closest("button[data-knowledge-action]"), a=state.article;
       if(!button || !a) return;
       const epoch=state.selectionEpoch;
@@ -148,7 +165,7 @@
           if(epoch!==state.selectionEpoch) return;
           if(!text) { state.options?.setStatus?.("本地没有保存这篇的正文。"); return; }
           const e=this.elements; state.listScroll=e.list.scrollTop;
-          e.source.textContent=[a.siteTitle||a.siteDomain, "本地存档"].filter(Boolean).join(" / "); e.title.textContent=a.title;
+          e.source.textContent=[a.siteTitle||a.siteDomain, "本地存档"].filter(Boolean).join(" / "); e.title.textContent=a.title; e.locator.textContent=a.title;
           e.local.hidden=false; e.view.classList.add("is-rereading");
           state.rereader=window.LocalRereader.mount(e.body,text);
           e.find.value=state.filter?.query||""; e.scroll.scrollTop=0; e.scroll.focus({preventScroll:true});
@@ -180,7 +197,15 @@
       }
     }
   };
-  function renderListItem(article, active) {
+  function matchedExcerpt(excerpt, query) {
+    const text=String(excerpt||""), key=String(query||"").trim();
+    const start=key ? window.LocalRereader.fold(text).indexOf(window.LocalRereader.fold(key)) : -1;
+    if(start<0) return escapeHtml(text);
+    return escapeHtml(text.slice(0,start)) + "<mark>" + escapeHtml(text.slice(start,start+key.length))
+      + "</mark>" + escapeHtml(text.slice(start+key.length));
+  }
+
+  function renderListItem(article, active, query) {
     return `
       <button class="knowledge-row ${active ? "active" : ""}" data-knowledge-id="${article.id}" ${active ? 'aria-current="true"' : ""}>
         <span class="knowledge-row-top">
@@ -188,7 +213,7 @@
           <em>${escapeHtml(statusLabel(article.knowledgeStatus))}</em>
         </span>
         <span class="knowledge-row-meta">${escapeHtml(article.categoryName || "未分类")} · ${escapeHtml(article.siteTitle || article.siteDomain || "未知来源")}</span>
-        ${article.bodyExcerpt ? `<span class="knowledge-match"><b>正文</b>${escapeHtml(article.bodyExcerpt)}</span>` : article.thesis ? `<span class="knowledge-row-summary">${escapeHtml(article.thesis)}</span>` : ""}
+        ${article.bodyExcerpt ? `<span class="knowledge-match"><b>正文</b>${matchedExcerpt(article.bodyExcerpt,query)}</span>` : article.thesis ? `<span class="knowledge-row-summary">${escapeHtml(article.thesis)}</span>` : ""}
         ${article.tags.length ? `<span class="knowledge-tag-line">${article.tags.map((tag) => `<i>${escapeHtml(tag)}</i>`).join("")}</span>` : ""}
       </button>
     `;
@@ -202,7 +227,7 @@
         <h2>${escapeHtml(article.title)}</h2>
         <div class="knowledge-detail-meta">
           <span>${formatDate(article.completedAt)}</span>
-          <span>${formatDuration(article.activeReadingMs)}</span>
+          ${article.activeReadingMs>0 ? `<span>${formatDuration(article.activeReadingMs)}</span>` : ""}
           <span>阅读深度 ${Math.round(Number(article.maxScrollDepth || 0) * 100)}%</span>
         </div>
         <div class="button-row">
@@ -226,7 +251,7 @@
           <p>${escapeHtml(article.whyItMatters)}</p>
         </section>
         ${article.entities.length ? `<section class="knowledge-detail-section"><h3>涉及对象</h3><p>${article.entities.map(escapeHtml).join(" · ")}</p></section>` : ""}
-      ` : `<div class="analysis-pending"><strong>${escapeHtml(article.contentLabel || statusLabel(article.knowledgeStatus))}</strong><span>${article.offlineReadable ? "文章原文已经保存，AI 摘要会在后台生成。" : "正文未保存。进度和原文入口仍保留，但不能离线阅读。"}</span></div>`}
+      ` : `<div class="analysis-pending"><strong>${escapeHtml(article.contentLabel || statusLabel(article.knowledgeStatus))}</strong><span>${article.offlineReadable ? "本地正文已保存，无需等待分析即可阅读。" : "正文未保存。进度和原文入口仍保留，但不能离线阅读。"}</span></div>`}
       <form id="knowledgeMetadataForm" class="knowledge-metadata-form" data-article-id="${article.id}">
         <label>分类
           <select name="categorySlug">

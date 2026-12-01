@@ -32,7 +32,8 @@ module.exports = function ({test, fs, path, assert, os}) {
   }));
   test("library projections do not ship full text or HTML until explicitly requested", () => withLibrary((db) => {
     const p = db.listLibraryPage({query:term}).articles[0], v=db.getArticle(1,{includeBody:false});
-    for(const value of [p,v]) {assert.ok(!("contentHtml" in value)); assert.ok(!("contentText" in value)); assert.ok(!JSON.stringify(value).includes("秋潮观察手记。".repeat(30)));}
+    const saved = db.updateMetadata(1, {tags:["读过"]}, {includeBody:false});
+    for(const value of [p,v,saved]) {assert.ok(!("contentHtml" in value)); assert.ok(!("contentText" in value)); assert.ok(!JSON.stringify(value).includes("秋潮观察手记。".repeat(30)));}
     assert.equal(db.getLibraryText(1),archiveBody);
     assert.equal(db.getLibraryText(2),null);
     assert.equal(db.getLibraryText(123456789),null);

@@ -13,6 +13,7 @@
     "check": "node scripts/smoke-check.js",
     "test": "node scripts/run-tests.js",
     "verify": "npm run check && npm test",
+    "test:local-reader-desktop": "electron scripts/reread-desktop-check.js",
     "pack:mac": "electron-builder --mac dir --publish never",
     "dist:mac": "electron-builder --mac dmg zip --publish never",
     "launcher:mac": "node scripts/create-mac-launcher.js",
