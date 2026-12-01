@@ -185,6 +185,26 @@ module.exports = function registerAuditFixesTests({ test, fs, path, assert, os }
     }
   });
 
+  test("corrupted reading loop recovery happens once and does not replace a queued update", async () => {
+    const { ReadingLoopStore } = require("../src/main/services/readingLoopStore");
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "suiyue-loop-recovery-order-"));
+    const store = new ReadingLoopStore(dir);
+    try {
+      await fs.writeFile(store.filePath, "{incomplete");
+      const recover = store.recoverCorruptedState.bind(store);
+      let calls = 0;
+      store.recoverCorruptedState = () => { calls += 1; return recover(); };
+      await Promise.all([
+        store.load(), store.load(),
+        store.mutate(state => ({ state: { ...state, chosenTitle: "未来的潮汐" } })),
+        store.load(), store.load()
+      ]);
+      assert.equal(calls, 1);
+      assert.equal((await store.load()).chosenTitle, "未来的潮汐");
+      assert.equal((await fs.readdir(dir)).filter(name => name.includes(".corrupt-")).length, 1);
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
+
   test("RequestGovernor bounds cache size and staggers concurrent same-domain requests", async () => {
     const http = require("node:http");
     const requestTimes = [];

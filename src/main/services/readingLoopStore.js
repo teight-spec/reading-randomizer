@@ -9,9 +9,16 @@ class ReadingLoopStore {
     this.operationPromise = Promise.resolve();
   }
 
-  async load() {
-    await this.operationPromise.catch(() => {});
-    return this.loadUnlocked();
+  enqueue(task) {
+    const operation = this.operationPromise.catch(() => {}).then(task);
+    this.operationPromise = operation.catch(() => {});
+    return operation;
+  }
+
+  load() {
+    // Parsing an invalid document can write a fresh state. Serialize the read
+    // too so that recovery never overwrites a concurrent bookmark write.
+    return this.enqueue(() => this.loadUnlocked());
   }
 
   async loadUnlocked() {
@@ -39,25 +46,27 @@ class ReadingLoopStore {
       // Best-effort backup of corrupted loop state.
     }
     const fresh = createState();
-    await this.save(fresh).catch(() => {});
+    await this.saveUnlocked(fresh).catch(() => {});
     return fresh;
   }
 
-  async save(state) {
+  save(state) {
+    return this.enqueue(() => this.saveUnlocked(state));
+  }
+
+  async saveUnlocked(state) {
     await writeJsonAtomic(this.filePath, state || createState());
     return state;
   }
 
   async mutate(mutator) {
-    const operation = this.operationPromise.catch(() => {}).then(async () => {
+    return this.enqueue(async () => {
       const current = await this.loadUnlocked();
       const result = await mutator(current);
       const next = result?.state || result || current;
-      await this.save(next);
+      await this.saveUnlocked(next);
       return result && Object.prototype.hasOwnProperty.call(result, "state") ? result : { state: next };
     });
-    this.operationPromise = operation.catch(() => {});
-    return operation;
   }
 }
 
