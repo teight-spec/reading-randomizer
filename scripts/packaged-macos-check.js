@@ -586,7 +586,8 @@ async function main() {
     await page.wait("second Esc exits focus mode", "!document.body.classList.contains('is-zen-mode')");
     const ratios = [];
     for (const theme of ["paper","sepia","dusk","ink"]) {
-      await page.click("#readerLayoutButton");
+      await page.js("document.querySelector('#readerLayoutButton').focus()");
+      await page.press("Enter", "Enter", 13);
       await page.wait("unified layout preferences opened", "document.querySelector('#drawer').open");
       await page.click('[data-theme-choice="' + theme + '"]');
       await page.press("Escape", "Escape", 27);
