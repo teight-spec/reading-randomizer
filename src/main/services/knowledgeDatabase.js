@@ -35,8 +35,14 @@ class KnowledgeDatabase {
     fs.mkdirSync(userDataPath, { recursive: true, mode: 0o700 });
     this.filePath = path.join(userDataPath, "reading-knowledge.db");
     this.db = new DatabaseSync(this.filePath, { timeout: 5000 });
-    this.initialize();
-    this.tightenPermissions();
+    try {
+      this.initialize();
+      this.tightenPermissions();
+    } catch (error) {
+      try { this.db.close(); } catch { /* Preserve the original opening error. */ }
+      this.db = null;
+      throw error;
+    }
   }
 
   initialize() {

@@ -85,6 +85,30 @@ module.exports = function registerSettingsAndNextReadingTests({ test, fs, path, 
     assert.equal(publicSettings.translationConsent, false);
   });
 
+  test("offline settings never probe Keychain, migrate defaults safely, and preserve other settings", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "reader-settings-offline-"));
+    let probes = 0;
+    const safeStorage = { ...fakeSafeStorage(), isEncryptionAvailable: () => { probes += 1; return false; } };
+    const store = new SecureSettingsStore(dir, { safeStorage });
+    await fs.writeFile(store.filePath, JSON.stringify({
+      groqEncryptedKey: "synthetic-ciphertext", translationConsent: true, readerWidth: 800, readerFontSize: 24
+    }));
+    assert.deepEqual(await store.getReaderSettings(), {
+      translationConsent: true, readerPreferences: { fontSize: 24, width: 800, theme: null }
+    });
+    await store.saveReaderPreferences({ theme: "ink" });
+    assert.deepEqual(await new SecureSettingsStore(dir, { safeStorage }).getReaderSettings(), {
+      translationConsent: true, readerPreferences: { fontSize: 24, width: 800, theme: "ink" }
+    });
+    assert.equal((await store.load()).groqEncryptedKey, "synthetic-ciphertext");
+    assert.equal(probes, 0);
+    const bad = "{incomplete-settings";
+    await fs.writeFile(store.filePath, bad);
+    await assert.rejects(() => store.getReaderSettings(), SyntaxError);
+    await assert.rejects(() => store.saveReaderPreferences({ fontSize: 28 }), SyntaxError);
+    assert.equal(await fs.readFile(store.filePath, "utf8"), bad);
+  });
+
   test("a failed settings write does not block later valid updates", async () => {
     const { writeJsonAtomic } = require("../src/main/services/jsonFile");
     let shouldFail = true;
@@ -121,6 +145,20 @@ module.exports = function registerSettingsAndNextReadingTests({ test, fs, path, 
     assert.equal(classifyNextReadingOutcome({
       error: new Error("request timeout after 12000ms")
     }).kind, "timeout");
+  });
+
+  test("offline detection preserves existing content and does not claim a cached article is unavailable", () => {
+    const configuredSite = { id: "s1" };
+    const article = { url: "https://fixture.invalid/article" };
+    const readerArticle = { content: "合成正文" };
+    assert.equal(classifyNextReadingOutcome({ offline: true, result: { sites: [configuredSite] } }).kind, "offline");
+    assert.equal(classifyNextReadingOutcome({ offline: true, result: { site: configuredSite, article, readerArticle } }).kind, "ready");
+    assert.equal(classifyNextReadingOutcome({ offline: true, result: { sites: [], readerError: "No reading sources" } }).kind, "no_sources");
+    const view = decideLoopPickupView({ mode: "skipFailed", site: configuredSite }, { hasCurrentArticle: true, offline: true });
+    assert.equal(view.keepCurrent, true);
+    assert.equal(view.notice.kind, "offline");
+    assert.equal(view.notice.canRetry, true);
+    assert.equal(classifyNextReadingOutcome({ error: new Error("internal path not suitable for UI") }).message, MESSAGES.unavailable);
   });
 
   test("failed next-reading results keep article A until a valid B arrives", () => {

@@ -1,6 +1,7 @@
+const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { app, BrowserWindow, ipcMain, safeStorage, session, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } = require("electron");
 const APP_DISPLAY_NAME = "随阅";
 if (typeof app.setName === "function") {
   app.setName(APP_DISPLAY_NAME);
@@ -19,7 +20,7 @@ const { installNetworkDiagnostics, attachWindowDiagnostics } = require("./servic
 const { SiteHealthStore } = require("./services/siteHealthStore");
 const { clearBrowserCaches, getCacheUsage } = require("./services/maintenance");
 const { KnowledgeDatabase } = require("./services/knowledgeDatabase");
-const { SecureSettingsStore } = require("./services/secureSettingsStore");
+const { isReaderTheme, SecureSettingsStore } = require("./services/secureSettingsStore");
 const { GroqAnalyzer } = require("./services/groqAnalyzer");
 const { KnowledgeAnalysisQueue } = require("./services/knowledgeAnalysisQueue");
 const { RuntimeDiagnosticsStore } = require("./services/runtimeDiagnosticsStore");
@@ -90,6 +91,8 @@ let readingInsightsService;
 let secureSettingsStore;
 let knowledgeAnalysisQueue;
 let runtimeDiagnosticsStore;
+let knowledgeQuitStarted = false;
+let startupFailed = false;
 
 app.commandLine.appendSwitch("disable-background-networking");
 app.commandLine.appendSwitch("disable-component-update");
@@ -115,7 +118,7 @@ function createWindow() {
     height: 860,
     minWidth: 980,
     minHeight: 680,
-    title: "Reading Randomizer",
+    title: APP_DISPLAY_NAME,
     icon: path.join(__dirname, "../../assets/app-icon.icns"),
     webPreferences: {
       preload: path.join(__dirname, "../preload/preload.js"),
@@ -134,16 +137,58 @@ function createWindow() {
     if (knowledgeQuitStarted || allowClose) return;
     event.preventDefault();
     if (pendingClose) return;
-    pendingClose = boundedFlush(() => flushRendererReadingProgress([window]), 900).catch(() => null).finally(() => {
+    pendingClose = boundedFlush(() => flushRendererLocalWrites([window]), 1500).catch(() => null).finally(() => {
       allowClose = true;
       if (!window.isDestroyed()) window.close();
     });
   });
 
-  mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+  window.on("closed", () => {
+    if (mainWindow === window) mainWindow = null;
+  });
+  return window.loadFile(path.join(__dirname, "../renderer/index.html"));
 }
 
-app.whenReady().then(() => {
+function activateMainWindow() {
+  if (!app.isReady() || startupFailed || knowledgeQuitStarted || !knowledgeDatabase) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow().catch(showStartupFailure);
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+async function showStartupFailure(error) {
+  if (startupFailed || knowledgeQuitStarted) return;
+  startupFailed = true;
+  logRuntime("main_startup_failed", { error: serializeError(error) });
+  knowledgeAnalysisQueue?.stop();
+  try { knowledgeDatabase?.close(); } catch (closeError) {
+    logRuntime("startup_close_failed", { error: serializeError(closeError) });
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
+  try {
+    const { response } = await dialog.showMessageBox({
+      type: "error",
+      title: APP_DISPLAY_NAME,
+      message: "随阅暂时无法打开本地阅读空间。",
+      detail: "随阅没有重置或清空资料。你可以先退出重试，或在 Finder 中找到本地资料位置。",
+      buttons: ["退出", "查看资料位置"],
+      defaultId: 0,
+      cancelId: 0
+    });
+    if (response === 1) {
+      const openError = await shell.openPath(app.getPath("userData"));
+      if (openError) dialog.showErrorBox("无法打开资料位置", "请检查这台电脑的磁盘和资料目录权限后再试。");
+    }
+  } finally {
+    app.exit(1);
+  }
+}
+
+async function startApplication() {
   runtimeDiagnosticsStore = new RuntimeDiagnosticsStore(app.getPath("userData"));
   runtimeDiagnosticsStore.record("runtime_monitoring_started", {
     appVersion: app.getVersion(),
@@ -198,25 +243,42 @@ app.whenReady().then(() => {
     }
   });
   registerIpcHandlers();
+  applyAppIcon();
+  await createWindow();
+  if (knowledgeQuitStarted || startupFailed) return;
   articlePrefetcher.start();
   knowledgeAnalysisQueue.start();
-  applyAppIcon();
-  createWindow();
+}
 
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+function openPrimaryInstance() {
+  try {
+    // Align application data and Chromium's profile for explicit, local alternate profiles.
+    // In the normal Finder path we continue to use Electron's existing userData location.
+    if (app.commandLine.hasSwitch("user-data-dir")) {
+      const profile = app.commandLine.getSwitchValue("user-data-dir");
+      if (!path.isAbsolute(profile)) throw new Error("The application data directory must be an absolute path");
+      fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+      app.setPath("userData", profile);
     }
-  });
-});
+    if (!app.requestSingleInstanceLock()) {
+      app.exit(0);
+      return;
+    }
+    app.on("second-instance", activateMainWindow);
+    app.on("activate", activateMainWindow);
+    app.whenReady().then(startApplication).catch(showStartupFailure);
+  } catch (error) {
+    app.whenReady().then(() => showStartupFailure(error));
+  }
+}
+
+openPrimaryInstance();
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") {
+  if (!startupFailed && process.platform !== "darwin") {
     app.quit();
   }
 });
-
-let knowledgeQuitStarted = false;
 
 app.on("before-quit", (event) => {
   if (knowledgeQuitStarted) return;
@@ -225,7 +287,7 @@ app.on("before-quit", (event) => {
   knowledgeAnalysisQueue?.stop();
   closeKnowledgeOnQuit({
     timeoutMs: 2000,
-    flush: () => flushRendererReadingProgress(),
+    flush: () => flushRendererLocalWrites(),
     close: () => knowledgeDatabase?.close()
   }).finally(() => {
     app.quit();
@@ -241,12 +303,13 @@ async function boundedFlush(action, limit) {
   }
 }
 
-async function flushRendererReadingProgress(windows = [mainWindow]) {
+async function flushRendererLocalWrites(windows = [mainWindow]) {
   const live = windows.filter((win) => win && !win.isDestroyed());
   await Promise.all(live.map((win) => win.webContents.executeJavaScript(
-    "Promise.allSettled([Promise.resolve().then(() => window.ReaderProgressTracker?.flush()), Promise.resolve().then(() => window.KnowledgeUI?.flushPlace())]).then(() => null)",
+    "Promise.allSettled([Promise.resolve().then(() => window.ReaderProgressTracker?.flush()), Promise.resolve().then(() => window.KnowledgeUI?.flushPlace()), Promise.resolve().then(() => window.flushReaderPreferences?.())]).then(() => null)",
     true
   ).catch(() => null)));
+  await secureSettingsStore?.flush();
 }
 
 function registerIpcHandlers() {
@@ -411,6 +474,8 @@ function registerIpcHandlers() {
     return secureSettingsStore.getPublicSettings();
   });
 
+  handleIpc("settings:reader", async () => secureSettingsStore.getReaderSettings());
+
   handleIpc("knowledge:saveApiKey", async (_event, apiKey) => {
     const settings = await secureSettingsStore.saveGroqApiKey(
       boundedString(apiKey, { label: "Groq API key", maxLength: 512 })
@@ -428,10 +493,18 @@ function registerIpcHandlers() {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
       throw new Error("Reader preferences must be an object");
     }
-    return secureSettingsStore.saveReaderPreferences({
-      fontSize: Number(patch.fontSize),
-      width: Number(patch.width)
-    });
+    const updates = {};
+    for (const name of ["fontSize", "width"]) {
+      if (patch[name] !== undefined) {
+        if (!Number.isFinite(patch[name])) throw new Error("Invalid reader preference value");
+        updates[name] = patch[name];
+      }
+    }
+    if (patch.theme !== undefined) {
+      if (!isReaderTheme(patch.theme)) throw new Error("Invalid reader theme");
+      updates.theme = patch.theme;
+    }
+    return secureSettingsStore.saveReaderPreferences(updates);
   });
 
   handleIpc("article:inspect", async (_event, url) => {

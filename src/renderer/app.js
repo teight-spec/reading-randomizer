@@ -34,7 +34,12 @@ const state = {
   ignoredSelectionKey: "",
   ignoreSelectionUntilEmpty: false,
   toastTimer: null,
-  preferenceSaveTimer: null,
+  preferenceRevision: 0,
+  preferenceWrites: Promise.resolve(),
+  preferencesReady: false,
+  savedReaderTheme: "paper",
+  legacyReaderTheme: null,
+  drawerOpener: null,
   eventsBound: false,
   nextReadingRetry: null,
   nextReadingFailedUrl: "",
@@ -469,7 +474,7 @@ async function boot() {
   await refreshSites();
   await refreshCacheUsage();
   await refreshBypassSources();
-  await refreshAiSettings();
+  await restoreReaderSettings();
   await refreshIssueNumber();
   await refreshShelf();
   refreshInsights().catch(() => {});
@@ -510,6 +515,11 @@ function bindEvents() {
   document.addEventListener("selectionchange", handleSelectionChange);
   document.addEventListener("keyup", handleReaderSelectionEvent);
   document.addEventListener("pointerup", handleReaderSelectionEvent);
+  elements.drawer?.addEventListener("close", () => {
+    const target = state.drawerOpener;
+    state.drawerOpener = null;
+    if (target?.isConnected && target.getClientRects().length) target.focus();
+  });
   elements.searchInput.addEventListener("input", renderLibraryView);
   elements.translationConsentInput?.addEventListener("change", () => {
     runAction("privacy:translationConsent", saveTranslationConsent);
@@ -530,7 +540,7 @@ function handleDocumentClick(event) {
   if (button === elements.todayButton) showReader();
   if (button === elements.libraryButton) runAction("library:open", openLibraryView);
   if (button === elements.closeLibraryButton) showReader();
-  if (button === elements.libraryManageButton) openDrawer("sources");
+  if (button === elements.libraryManageButton) openDrawer("sources", button);
   if (button === elements.knowledgeButton) runAction("knowledge:toggle", toggleKnowledgeView);
   if (button === elements.shelfButton) runAction("shelf:open", openShelfView);
   if (button === elements.closeShelfButton) showReader();
@@ -543,9 +553,10 @@ function handleDocumentClick(event) {
   if (button === elements.readingBookmarkCard) openQuoteCardFromBookmark();
   if (button === elements.zenModeButton) toggleZenMode();
   if (button === elements.zenExitButton) setZenMode(false);
-  if (button === elements.sourceManagerButton) openDrawer("sources");
+  if (button === elements.sourceManagerButton) openDrawer("sources", button);
   if (button === elements.originalButton) runAction("article:openOriginal", openOriginal);
   if (button === elements.aiSettingsButton) openDrawer("ai");
+  if (button.id === "settingsBackButton") openDrawer("sources");
   if (button.dataset.localIntake === "sample") window.LocalIntake.sample();
   if (button.dataset.localIntake === "compose") window.LocalIntake.open();
   if (button === elements.onboardingStartButton) runAction("onboarding:chooseBookmarks", chooseWelcomeBookmarks);
@@ -573,6 +584,12 @@ function handleDocumentClick(event) {
   if (button === elements.fontPlusButton) adjustReaderFont(1);
   if (button === elements.widthMinusButton) adjustReaderWidth(-80);
   if (button === elements.widthPlusButton) adjustReaderWidth(80);
+  if (button.dataset.readerStep) {
+    if (button.dataset.readerStep === "font-minus") adjustReaderFont(-1);
+    if (button.dataset.readerStep === "font-plus") adjustReaderFont(1);
+    if (button.dataset.readerStep === "width-minus") adjustReaderWidth(-80);
+    if (button.dataset.readerStep === "width-plus") adjustReaderWidth(80);
+  }
   if (button === elements.closeQuickTranslateButton) closeQuickTranslate({ explicit: true });
   if (button === elements.pinTranslateButton) toggleTranslatePin();
   if (button && button.id === "readingMarkSave") runAction("reading:saveMark", saveReadingMark);
@@ -613,7 +630,7 @@ function handleDocumentChange(event) {
 }
 
 function isReaderVisible() {
-  if (window.LocalIntake?.isOpen?.() || isInsightsOpen() || window.QuoteCardStudio?.isOpen?.()) return false;
+  if (elements.drawer?.open || window.LocalIntake?.isOpen?.() || isInsightsOpen() || window.QuoteCardStudio?.isOpen?.()) return false;
   return window.ReadingAnchor.isReaderShortcutEnabled({
     readerVisible: !elements.readerModeView.classList.contains("hidden"),
     libraryOpen: isLibraryOpen(),
@@ -624,7 +641,7 @@ function isReaderVisible() {
 }
 
 function handleReadingShortcut(event) {
-  if (window.LocalIntake?.isOpen?.()) return;
+  if (elements.drawer?.open || window.LocalIntake?.isOpen?.()) return;
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   if (event.key === "Escape" && state.zenMode && !window.QuoteCardStudio?.isOpen?.()) {
     event.preventDefault();
@@ -746,7 +763,7 @@ async function requestNextReading({ pendingStatus, fetchReading, action = "next"
     const settled = window.NextReadingSession.settleRequest(
       nextReadingSession,
       generation,
-      { result, action },
+      { result, action, offline: navigator.onLine === false },
       { article: state.currentArticle }
     );
     if (!settled.accepted) return;
@@ -755,7 +772,7 @@ async function requestNextReading({ pendingStatus, fetchReading, action = "next"
     const settled = window.NextReadingSession.settleRequest(
       nextReadingSession,
       generation,
-      { error, action },
+      { error, action, offline: navigator.onLine === false },
       { article: state.currentArticle }
     );
     if (!settled.accepted) return;
@@ -841,6 +858,7 @@ function showNextReadingNotice(notice) {
   if (notice.openOriginalUrl) {
     actions.push(`<button type="button" class="ghost" data-next-reading-action="open-original" data-url="${escapeHtml(notice.openOriginalUrl)}">打开原文</button>`);
   }
+  actions.push('<button type="button" class="ghost" data-next-reading-action="open-knowledge">打开知识库</button>');
   elements.nextReadingNotice.innerHTML = `
     <p>${escapeHtml(notice.message || "")}</p>
     ${actions.length ? `<div class="notice-actions">${actions.join("")}</div>` : ""}
@@ -859,20 +877,22 @@ function renderStartFailure(notice) {
   window.ReadingLoopView?.hideAllOverlays?.();
   elements.articleTitle.textContent = "随阅";
   elements.siteMeta.textContent = notice?.message || "";
-  const title = notice?.kind === "extract_failed" ? "这篇文章还读不了。" : "暂时还没有下一篇。";
+  const title = notice?.kind === "offline" ? "现在没有网络。"
+    : notice?.kind === "extract_failed" ? "这篇文章还读不了。" : "暂时还没有下一篇。";
   const actions = [];
   if (notice?.canRetry) {
-    actions.push('<p><button type="button" data-next-reading-action="retry">重试</button></p>');
+    actions.push('<button type="button" data-next-reading-action="retry">重试</button>');
   }
   if (notice?.openOriginalUrl) {
-    actions.push(`<p><button type="button" class="ghost" data-next-reading-action="open-original" data-url="${escapeHtml(notice.openOriginalUrl)}">打开原文</button></p>`);
+    actions.push(`<button type="button" class="ghost" data-next-reading-action="open-original" data-url="${escapeHtml(notice.openOriginalUrl)}">打开原文</button>`);
   }
+  actions.push('<button type="button" class="ghost" data-next-reading-action="open-knowledge">打开知识库</button>');
   resetReaderScroll();
   elements.readerArticle.innerHTML = `
     <div class="empty-state">
       <h1>${title}</h1>
       <p>${escapeHtml(notice?.message || "")}</p>
-      ${actions.join("")}
+      <div class="notice-actions">${actions.join("")}</div>
     </div>
   `;
   state.nextReadingFailedUrl = notice?.openOriginalUrl || "";
@@ -880,6 +900,14 @@ function renderStartFailure(notice) {
 
 async function handleNextReadingNoticeAction(button) {
   const action = button.dataset.nextReadingAction;
+  if (action === "open-knowledge") {
+    if (!window.KnowledgeUI?.isOpen?.()) {
+      prepareKnowledgeView();
+      await window.KnowledgeUI?.open();
+      if (window.KnowledgeUI?.isOpen?.()) document.getElementById("knowledgeSearchInput")?.focus();
+    }
+    return;
+  }
   if (action === "retry") {
     if (state.nextReadingRetry?.type === "site" && state.nextReadingRetry.siteId) {
       await loadSiteReading(state.nextReadingRetry.siteId);
@@ -1186,32 +1214,50 @@ async function openLibraryView() {
 }
 
 function adjustReaderFont(delta) {
-  state.readerFontSize = clamp(state.readerFontSize + delta, 16, 28);
+  if (!state.preferencesReady) return;
+  const next = clamp(state.readerFontSize + delta, 16, 28);
+  if (next === state.readerFontSize) return;
+  state.readerFontSize = next;
   applyReaderSettings();
-  scheduleReaderPreferenceSave();
+  saveReaderPreferences();
 }
 
 function adjustReaderWidth(delta) {
-  state.readerWidth = clamp(state.readerWidth + delta, 560, 1040);
+  if (!state.preferencesReady) return;
+  const next = clamp(state.readerWidth + delta, 560, 1040);
+  if (next === state.readerWidth) return;
+  state.readerWidth = next;
   applyReaderSettings();
-  scheduleReaderPreferenceSave();
+  saveReaderPreferences();
 }
 
 function applyReaderSettings() {
   document.documentElement.style.setProperty("--reader-font-size", `${state.readerFontSize}px`);
   document.documentElement.style.setProperty("--reader-width", `${state.readerWidth}px`);
+  const typeSize = document.getElementById("settingsFontSize");
+  const lineWidth = document.getElementById("settingsLineWidth");
+  if (typeSize) typeSize.textContent = `${state.readerFontSize}`;
+  if (lineWidth) lineWidth.textContent = `${state.readerWidth}`;
 }
 
-function openDrawer(panelName) {
-  elements.drawer.classList.remove("hidden");
+function openDrawer(panelName, opener) {
+  if (!elements.drawer.open) {
+    state.drawerOpener = opener || document.activeElement;
+    forceCloseQuickTranslate();
+    elements.drawer.showModal();
+  }
   elements.aiSettingsPanel.classList.toggle("hidden", panelName !== "ai");
   elements.sourcePanel?.classList.toggle("hidden", panelName !== "sources");
+  const back = document.getElementById("settingsBackButton");
+  if (back) back.hidden = panelName !== "ai";
 
   const titleMap = {
     ai: "隐私与 AI",
-    sources: "来源管理"
+    sources: "设置"
   };
-  elements.drawerTitle.textContent = titleMap[panelName] || "面板";
+  elements.drawerTitle.textContent = titleMap[panelName] || "设置";
+  elements.drawer.scrollTop = 0;
+  elements.drawerTitle.focus();
 
   if (panelName === "ai") refreshAiSettings();
   if (panelName === "sources") {
@@ -1221,7 +1267,7 @@ function openDrawer(panelName) {
 }
 
 function closeDrawer() {
-  elements.drawer.classList.add("hidden");
+  if (elements.drawer?.open) elements.drawer.close();
 }
 
 function scheduleSelectionTranslation() {
@@ -1620,17 +1666,30 @@ async function refreshAiSettings() {
     elements.aiSettingsStatus.textContent = `${settings.model} · ${sourceLabel}`;
     elements.groqApiKeyInput.placeholder = settings.configured ? "已配置 — 输入新密钥可替换" : "gsk_...";
     elements.groqApiKeyInput.disabled = !settings.secureStorageAvailable && settings.source !== "environment";
-    state.translationConsent = settings.translationConsent === true;
-    if (elements.translationConsentInput) elements.translationConsentInput.checked = state.translationConsent;
-    if (settings.readerPreferences) {
-      state.readerFontSize = clamp(Number(settings.readerPreferences.fontSize), 16, 28);
-      state.readerWidth = clamp(Number(settings.readerPreferences.width), 560, 1040);
-      state.savedReaderFontSize = state.readerFontSize;
-      state.savedReaderWidth = state.readerWidth;
-      applyReaderSettings();
-    }
   } catch (error) {
     elements.aiSettingsStatus.textContent = `不可用：${error.message}`;
+  }
+}
+
+async function restoreReaderSettings() {
+  try {
+    const settings = await (window.readerApi.getReaderSettings?.() ?? window.readerApi.getKnowledgeSettings());
+    const prefs = settings.readerPreferences;
+    state.translationConsent = settings.translationConsent === true;
+    if (elements.translationConsentInput) elements.translationConsentInput.checked = state.translationConsent;
+    if (!prefs) return;
+    state.readerFontSize = state.savedReaderFontSize = clamp(Number(prefs.fontSize), 16, 28);
+    state.readerWidth = state.savedReaderWidth = clamp(Number(prefs.width), 560, 1040);
+    if (isValidReaderTheme(prefs.theme)) setReaderTheme(prefs.theme, { persist: false });
+    state.savedReaderTheme = state.readerTheme;
+    if (!prefs.theme && state.legacyReaderTheme) saveReaderPreferences();
+  } catch (error) {
+    const status = document.getElementById("readerSettingsStatus");
+    if (status) status.textContent = "无法读取本地设置，已使用默认值。原设置没有被替换。";
+    reportRuntimeError("reader_preferences_load_failed", error);
+  } finally {
+    state.preferencesReady = true;
+    applyReaderSettings();
   }
 }
 
@@ -1644,27 +1703,33 @@ async function refreshIssueNumber() {
   }
 }
 
-function scheduleReaderPreferenceSave() {
-  clearTimeout(state.preferenceSaveTimer);
-  const attemptedFontSize = state.readerFontSize;
-  const attemptedWidth = state.readerWidth;
-  state.preferenceSaveTimer = setTimeout(() => {
-    window.readerApi.saveReaderPreferences({
-      fontSize: attemptedFontSize,
-      width: attemptedWidth
-    }).then((settings) => {
-      state.savedReaderFontSize = settings.readerPreferences.fontSize;
-      state.savedReaderWidth = settings.readerPreferences.width;
-      showToast("阅读偏好已保存。");
-    }).catch((error) => {
+function saveReaderPreferences() {
+  const revision = ++state.preferenceRevision;
+  // Submit to the main process during the interaction. Renderer timers may be discarded on close.
+  const write = window.readerApi.saveReaderPreferences({ fontSize: state.readerFontSize, width: state.readerWidth, theme: state.readerTheme });
+  const feedback = write.then(({ readerPreferences }) => {
+    const status = document.getElementById("readerSettingsStatus");
+    state.savedReaderFontSize = readerPreferences.fontSize;
+    state.savedReaderWidth = readerPreferences.width;
+    state.savedReaderTheme = readerPreferences.theme;
+    if (status && revision === state.preferenceRevision) status.textContent = "已保存";
+  }).catch((error) => {
+    if (revision === state.preferenceRevision) {
       state.readerFontSize = state.savedReaderFontSize;
       state.readerWidth = state.savedReaderWidth;
+      setReaderTheme(state.savedReaderTheme, { persist: false });
       applyReaderSettings();
-      showToast(`设置未保存：${error.message}`);
-      reportRuntimeError("reader_preferences_save_failed", error);
-    });
-  }, 250);
+      const message = "阅读偏好未保存，请确认磁盘和资料目录可写后重试。";
+      const status = document.getElementById("readerSettingsStatus");
+      if (status) status.textContent = message;
+      if (!elements.drawer?.open) showToast(message);
+    }
+    reportRuntimeError("reader_preferences_save_failed", error);
+  });
+  state.preferenceWrites = Promise.allSettled([state.preferenceWrites, feedback]).then(() => null);
 }
+
+function flushReaderPreferences() { return state.preferenceWrites; }
 
 async function saveTranslationConsent() {
   const enabled = Boolean(elements.translationConsentInput?.checked);
@@ -2630,7 +2695,7 @@ function initReaderTheme() {
   let stored = "paper";
   try {
     const value = window.localStorage?.getItem("suiyue.theme");
-    if (value && isValidReaderTheme(value)) stored = value;
+    if (value && isValidReaderTheme(value)) stored = state.legacyReaderTheme = value;
   } catch {
     // Ignore storage errors.
   }
@@ -2638,6 +2703,7 @@ function initReaderTheme() {
 }
 
 function setReaderTheme(themeId, { persist = true } = {}) {
+  if (persist && !state.preferencesReady) return;
   const safe = isValidReaderTheme(themeId) ? themeId : "paper";
   state.readerTheme = safe;
   if (safe === "paper") {
@@ -2650,13 +2716,7 @@ function setReaderTheme(themeId, { persist = true } = {}) {
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-pressed", active ? "true" : "false");
   });
-  if (persist) {
-    try {
-      window.localStorage?.setItem("suiyue.theme", safe);
-    } catch {
-      // Ignore storage errors.
-    }
-  }
+  if (persist) saveReaderPreferences();
 }
 
 function toggleZenMode() {

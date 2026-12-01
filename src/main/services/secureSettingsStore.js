@@ -3,6 +3,8 @@ const path = require("node:path");
 const { writeJsonAtomic } = require("./jsonFile");
 
 const DEFAULT_MODEL = "qwen/qwen3.6-27b";
+const READER_THEMES = new Set(["paper", "sepia", "dusk", "ink"]);
+const isReaderTheme = (value) => READER_THEMES.has(value);
 
 class SecureSettingsStore {
   constructor(userDataPath, { safeStorage, writeJson } = {}) {
@@ -18,6 +20,8 @@ class SecureSettingsStore {
     return run;
   }
 
+  flush() { return this.queue; }
+
   async load() {
     return this.enqueue(() => this.loadUnlocked());
   }
@@ -32,7 +36,8 @@ class SecureSettingsStore {
         groqModel: typeof parsed.groqModel === "string" && parsed.groqModel ? parsed.groqModel : DEFAULT_MODEL,
         translationConsent: parsed.translationConsent === true,
         readerFontSize: clampNumber(parsed.readerFontSize, 16, 28, 20),
-        readerWidth: clampNumber(parsed.readerWidth, 560, 1040, 720)
+        readerWidth: clampNumber(parsed.readerWidth, 560, 1040, 720),
+        readerTheme: isReaderTheme(parsed.readerTheme) ? parsed.readerTheme : null
       };
     } catch (error) {
       if (error.code === "ENOENT") {
@@ -42,7 +47,8 @@ class SecureSettingsStore {
           groqModel: DEFAULT_MODEL,
           translationConsent: false,
           readerFontSize: 20,
-          readerWidth: 720
+          readerWidth: 720,
+          readerTheme: null
         };
       }
       throw error;
@@ -111,9 +117,14 @@ class SecureSettingsStore {
       if (patch.width !== undefined) {
         settings.readerWidth = clampNumber(patch.width, 560, 1040, settings.readerWidth);
       }
+      if (isReaderTheme(patch.theme)) settings.readerTheme = patch.theme;
       await this.persist(settings);
-      return this.publicSettingsFrom(settings);
+      return readerSettingsFrom(settings);
     });
+  }
+
+  async getReaderSettings() {
+    return this.enqueue(async () => readerSettingsFrom(await this.loadUnlocked()));
   }
 
   async getPublicSettings() {
@@ -122,16 +133,13 @@ class SecureSettingsStore {
 
   publicSettingsFrom(settings) {
     const environmentConfigured = Boolean(String(process.env.GROQ_API_KEY || "").trim());
+    const secureStorageAvailable = this.canEncrypt();
     return {
-      configured: environmentConfigured || Boolean(settings.groqEncryptedKey && this.canEncrypt()),
+      configured: environmentConfigured || Boolean(settings.groqEncryptedKey && secureStorageAvailable),
       source: environmentConfigured ? "environment" : settings.groqEncryptedKey ? "secure-storage" : "none",
       model: String(process.env.GROQ_MODEL || "").trim() || settings.groqModel || DEFAULT_MODEL,
-      secureStorageAvailable: this.canEncrypt(),
-      translationConsent: settings.translationConsent === true,
-      readerPreferences: {
-        fontSize: clampNumber(settings.readerFontSize, 16, 28, 20),
-        width: clampNumber(settings.readerWidth, 560, 1040, 720)
-      }
+      secureStorageAvailable,
+      ...readerSettingsFrom(settings)
     };
   }
 
@@ -152,6 +160,17 @@ class SecureSettingsStore {
   }
 }
 
+function readerSettingsFrom(settings) {
+  return {
+    translationConsent: settings.translationConsent === true,
+    readerPreferences: {
+      fontSize: clampNumber(settings.readerFontSize, 16, 28, 20),
+      width: clampNumber(settings.readerWidth, 560, 1040, 720),
+      theme: isReaderTheme(settings.readerTheme) ? settings.readerTheme : null
+    }
+  };
+}
+
 function clampNumber(value, min, max, fallback) {
   const number = Number(value);
   return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
@@ -159,5 +178,6 @@ function clampNumber(value, min, max, fallback) {
 
 module.exports = {
   SecureSettingsStore,
-  DEFAULT_MODEL
+  DEFAULT_MODEL,
+  isReaderTheme
 };

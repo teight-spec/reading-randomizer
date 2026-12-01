@@ -333,7 +333,7 @@ test("SecureSettingsStore encrypts Groq credentials at rest", async () => {
   const publicSettings = await store.getPublicSettings();
   assert.equal(publicSettings.configured, true);
   assert.equal(publicSettings.translationConsent, true);
-  assert.deepEqual(publicSettings.readerPreferences, { fontSize: 21, width: 780 });
+  assert.deepEqual(publicSettings.readerPreferences, { fontSize: 21, width: 780, theme: null });
 });
 
 test("GroqAnalyzer requests deterministic JSON and normalizes Chinese knowledge output", async () => {

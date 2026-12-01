@@ -59,6 +59,7 @@ const api = {
   updateKnowledgeArticle: (articleId, patch) => ipcRenderer.invoke("knowledge:update", articleId, patch),
   retryKnowledgeAnalysis: (articleId) => ipcRenderer.invoke("knowledge:retry", articleId),
   getKnowledgeSettings: () => ipcRenderer.invoke("knowledge:settings"),
+  getReaderSettings: () => ipcRenderer.invoke("settings:reader"),
   saveGroqApiKey: (apiKey) => ipcRenderer.invoke("knowledge:saveApiKey", apiKey),
   saveTranslationConsent: (enabled) => ipcRenderer.invoke("privacy:saveTranslationConsent", enabled),
   saveReaderPreferences: (patch) => ipcRenderer.invoke("settings:saveReaderPreferences", patch),

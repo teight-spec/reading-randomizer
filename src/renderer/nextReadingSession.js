@@ -9,7 +9,8 @@
     no_sources: "还没有阅读来源，请添加网站或导入书签。",
     unavailable: "暂时没有合适的文章，请稍后再试。",
     extract_failed: "找到了候选文章，但无法提取正文。可以重试，或打开原文。",
-    timeout: "文章加载超时，请稍后再试。"
+    timeout: "文章加载超时，请稍后再试。",
+    offline: "连上网络后可以重试。知识库里已保存的正文仍然可以阅读。"
   };
 
   function createSession() {
@@ -52,15 +53,16 @@
     return skipped.find((item) => item && (item.articleUrl || item.url)) || null;
   }
 
-  function classifyNextReadingOutcome({ result = null, error = null } = {}) {
+  function classifyNextReadingOutcome({ result = null, error = null, offline = false } = {}) {
     const text = textFrom(result, error);
     if (error) {
+      if (offline) return offlineOutcome();
       if (text.includes("timeout")) {
         return { kind: "timeout", message: MESSAGES.timeout, article: null, site: null, readerArticle: null, originalUrl: null };
       }
       return {
         kind: "unavailable",
-        message: error.message || MESSAGES.unavailable,
+        message: MESSAGES.unavailable,
         article: null,
         site: null,
         readerArticle: null,
@@ -82,6 +84,8 @@
         originalUrl: null
       };
     }
+
+    if (offline) return offlineOutcome();
 
     const failed = firstExtractFailure(result);
     if (failed) {
@@ -108,6 +112,10 @@
       readerArticle: null,
       originalUrl: null
     };
+  }
+
+  function offlineOutcome() {
+    return { kind: "offline", message: MESSAGES.offline, article: null, site: null, readerArticle: null, originalUrl: null };
   }
 
   function decideNextReadingView(outcome, { hasCurrentArticle } = {}) {
@@ -142,12 +150,12 @@
     };
   }
 
-  function decideLoopPickupView(result, { hasCurrentArticle = false, action = "next" } = {}) {
+  function decideLoopPickupView(result, { hasCurrentArticle = false, action = "next", offline = false } = {}) {
     const mode = result?.mode;
 
     if (mode === "invite" || mode === "resume" || mode === "reading" || mode === "bookmark" || mode === "replace") {
       if (mode === "replace" && !isReadablePickup(result) && hasCurrentArticle) {
-        return decideNextReadingView(classifyNextReadingOutcome({ result }), { hasCurrentArticle: true });
+        return decideNextReadingView(classifyNextReadingOutcome({ result, offline }), { hasCurrentArticle: true });
       }
       return { applyLoopResult: true, replaceCurrent: true, keepCurrent: false, showImportGuide: false, showSessionEnd: false, notice: null, nextReading: null };
     }
@@ -176,7 +184,7 @@
       };
     }
 
-    const outcome = classifyNextReadingOutcome({ result });
+    const outcome = classifyNextReadingOutcome({ result, offline });
     const view = decideNextReadingView(outcome, { hasCurrentArticle });
 
     if (mode === "skipFailed" || action === "skip") {
@@ -208,7 +216,8 @@
     if (result?.mode) {
       const view = decideLoopPickupView(result, {
         hasCurrentArticle: Boolean(current?.article),
-        action: payload?.action || "next"
+        action: payload?.action || "next",
+        offline: payload?.offline === true
       });
       return { accepted: true, stale: false, outcome: classifyNextReadingOutcome(payload), view };
     }

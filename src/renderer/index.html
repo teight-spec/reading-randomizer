@@ -46,7 +46,7 @@
 
       <div class="sidebar-spacer" aria-hidden="true"></div>
 
-      <button id="sourceManagerButton" class="source-manager-button" type="button">
+      <button id="sourceManagerButton" class="source-manager-button" type="button" aria-haspopup="dialog">
         <span>设置</span>
       </button>
     </aside>
@@ -448,15 +448,52 @@
       </div>
     </div>
 
-    <div id="status" class="status">就绪</div>
+    <div id="status" class="status" role="status">就绪</div>
 
-    <aside id="drawer" class="drawer hidden">
+    <dialog id="drawer" class="drawer" aria-labelledby="drawerTitle">
       <div class="drawer-head">
-        <strong id="drawerTitle">面板</strong>
-        <button id="closeDrawerButton" class="ghost">关闭</button>
+        <div class="drawer-heading">
+          <button id="settingsBackButton" class="ghost" type="button" aria-label="返回设置" hidden>←</button>
+          <strong id="drawerTitle" tabindex="-1">设置</strong>
+        </div>
+        <button id="closeDrawerButton" class="ghost" type="button">关闭</button>
       </div>
 
       <section id="sourcePanel" class="drawer-panel hidden">
+        <section class="management-section" aria-labelledby="readerPreferencesHeading">
+          <div class="management-heading"><strong id="readerPreferencesHeading">阅读偏好</strong></div>
+          <div class="reader-preference-row">
+            <span>纸色</span>
+            <div class="theme-swatches" role="group" aria-label="纸色主题">
+              <button class="theme-swatch active" type="button" data-theme-choice="paper" title="素纸" aria-label="素纸主题" aria-pressed="true"></button>
+              <button class="theme-swatch" type="button" data-theme-choice="sepia" title="暖羊皮" aria-label="暖羊皮主题" aria-pressed="false"></button>
+              <button class="theme-swatch" type="button" data-theme-choice="dusk" title="暮色" aria-label="暮色主题" aria-pressed="false"></button>
+              <button class="theme-swatch" type="button" data-theme-choice="ink" title="墨夜" aria-label="墨夜主题" aria-pressed="false"></button>
+            </div>
+          </div>
+          <div class="reader-preference-row">
+            <span>字号</span>
+            <div class="reader-stepper" role="group" aria-label="正文字号">
+              <button class="ghost" type="button" data-reader-step="font-minus" aria-label="减小字号">−</button>
+              <output id="settingsFontSize" aria-label="当前字号">20</output>
+              <button class="ghost" type="button" data-reader-step="font-plus" aria-label="增大字号">+</button>
+            </div>
+          </div>
+          <div class="reader-preference-row">
+            <span>版心</span>
+            <div class="reader-stepper" role="group" aria-label="正文宽度">
+              <button class="ghost" type="button" data-reader-step="width-minus" aria-label="缩窄版心">−</button>
+              <output id="settingsLineWidth" aria-label="当前版心宽度">720</output>
+              <button class="ghost" type="button" data-reader-step="width-plus" aria-label="加宽版心">+</button>
+            </div>
+          </div>
+          <p id="readerSettingsStatus" class="settings-help reader-preferences-status" role="status"></p>
+        </section>
+
+        <div class="management-links">
+          <button id="aiSettingsButton" class="ghost" type="button">隐私与 AI</button>
+        </div>
+
         <section class="management-section">
           <div class="management-heading">
             <strong>导入书签</strong>
@@ -471,17 +508,18 @@
             <span>为资料库添加一个新的阅读来源。</span>
           </div>
           <form id="addSiteForm" class="stack-form">
+            <label for="siteFolderInput">分类</label>
             <input id="siteFolderInput" placeholder="分类，例如：英文阅读">
+            <label for="siteTitleInput">名称</label>
             <input id="siteTitleInput" placeholder="来源名称">
+            <label for="siteUrlInput">网站地址</label>
             <input id="siteUrlInput" placeholder="https://example.com">
+            <label for="siteFeedInput">订阅地址（可选）</label>
             <input id="siteFeedInput" placeholder="RSS / Atom 地址（可选）">
             <button type="submit">添加网站</button>
           </form>
         </section>
 
-        <div class="management-links">
-          <button id="aiSettingsButton" class="ghost" type="button">隐私与 AI</button>
-        </div>
         <details id="advancedSettings" class="advanced-settings">
           <summary>高级</summary>
           <div class="advanced-settings-body">
@@ -528,12 +566,12 @@
             <span>启用后，只有你选中的文本会发送至翻译服务；本地日志不会保存文本。</span>
           </div>
           <label class="privacy-toggle">
-            <input id="translationConsentInput" type="checkbox">
+            <input id="translationConsentInput" type="checkbox" aria-label="允许远程划词翻译">
             <span>启用</span>
           </label>
         </div>
       </section>
-    </aside>
+    </dialog>
   </main>
 
   <script src="./onboardingSelection.js"></script>

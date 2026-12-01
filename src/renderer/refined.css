@@ -1220,7 +1220,11 @@ select {
 .drawer {
   top: 16px;
   right: 16px;
+  left: auto;
+  bottom: auto;
+  margin: 0;
   width: min(430px, calc(100vw - 32px));
+  height: min(620px, calc(100vh - 32px));
   max-height: calc(100vh - 32px);
   padding: 20px;
   border-color: var(--line);
@@ -1228,7 +1232,17 @@ select {
   background: var(--surface-strong);
   box-shadow: var(--shadow);
   backdrop-filter: none;
+  color: var(--text);
 }
+
+.drawer::backdrop { background: rgba(16, 23, 20, .32); }
+.drawer-heading { display: flex; align-items: center; gap: 10px; }
+.drawer :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.drawer-heading strong:focus { outline: none; }
+.reader-preference-row { display: flex; justify-content: space-between; align-items: center; min-height: 30px; }
+.reader-stepper { display: grid; grid-template-columns: 34px 48px 34px; align-items: center; text-align: center; font-variant-numeric: tabular-nums; }
+.reader-preferences-status { margin: 0; min-height: 1.5em; }
+.empty-state .notice-actions { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
 
 .drawer-head {
   margin-bottom: 20px;
