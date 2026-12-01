@@ -90,16 +90,33 @@ function createExtractionSession({ label, url }) {
     });
   });
 
+  if (typeof isolatedSession.setPermissionRequestHandler === "function") {
+    isolatedSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+  }
+
   return {
     session: isolatedSession,
     stats,
     async cleanup() {
+      try {
+        isolatedSession.webRequest.onBeforeRequest(null);
+        isolatedSession.webRequest.onErrorOccurred(null);
+      } catch {
+        // Best-effort listener detachment.
+      }
       try {
         if (typeof isolatedSession.closeAllConnections === "function") {
           await isolatedSession.closeAllConnections();
         }
       } catch {
         // Best-effort socket cleanup.
+      }
+      try {
+        if (typeof isolatedSession.clearStorageData === "function") {
+          await isolatedSession.clearStorageData();
+        }
+      } catch {
+        // Best-effort storage cleanup.
       }
       try {
         await isolatedSession.clearCache();

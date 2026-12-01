@@ -27,18 +27,19 @@ class Translator {
     }
 
     const target = resolveTargetLanguage(trimmed, direction);
-    const source = target === "zh-CN" ? "auto" : "auto";
+    const source = "auto";
     const cacheKey = makeTranslationKey({ articleId, selectionKey, source, target, text: trimmed });
-    const persisted = await this.getPersisted(cacheKey);
-    if (persisted) {
-      return {
-        ...persisted,
-        cached: true
-      };
-    }
     if (this.cache.has(cacheKey)) {
       return {
         ...this.cache.get(cacheKey),
+        cached: true
+      };
+    }
+    const persisted = await this.getPersisted(cacheKey);
+    if (persisted) {
+      this.writeCache(cacheKey, persisted);
+      return {
+        ...persisted,
         cached: true
       };
     }
@@ -146,6 +147,12 @@ class Translator {
       const chunkKey = hashTranslationKey(`${source}:${target}:${chunk}`);
       if (this.cache.has(chunkKey)) {
         translatedChunks.push(this.cache.get(chunkKey).translatedText);
+        continue;
+      }
+      const persistedChunk = await this.getPersisted(chunkKey);
+      if (persistedChunk?.translatedText) {
+        this.writeCache(chunkKey, persistedChunk);
+        translatedChunks.push(persistedChunk.translatedText);
         continue;
       }
 

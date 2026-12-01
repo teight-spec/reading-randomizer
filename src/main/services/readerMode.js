@@ -1,3 +1,4 @@
+const cheerio = require("cheerio");
 const { JSDOM, VirtualConsole } = require("jsdom");
 const { Readability } = require("@mozilla/readability");
 const { createRequestGovernance, classifyFailure } = require("./requestGovernance");
@@ -8,6 +9,7 @@ const { sanitizeArticleHtml } = require("./htmlSanitizer");
 
 const READER_TIMEOUT_MS = 9000;
 const BROWSER_STABILIZE_TIMEOUT_MS = 2500;
+const BROWSER_STABILIZE_MAX_WAIT_MS = 7500;
 const BROWSER_SECOND_PASS_DELAY_MS = 900;
 const MIN_TEXT_LENGTH = 850;
 const DOMAIN_MIN_TEXT_LENGTH = {
@@ -157,7 +159,10 @@ async function captureBrowserHtmlWithMutationWait(win) {
       (() => new Promise((resolve) => {
         const target = document.body || document.documentElement;
         let timer = null;
+        let maxTimer = null;
         const finish = () => {
+          clearTimeout(timer);
+          clearTimeout(maxTimer);
           observer.disconnect();
           resolve(true);
         };
@@ -167,6 +172,7 @@ async function captureBrowserHtmlWithMutationWait(win) {
         });
         observer.observe(target, { subtree: true, childList: true, characterData: true });
         timer = setTimeout(finish, ${BROWSER_STABILIZE_TIMEOUT_MS});
+        maxTimer = setTimeout(finish, ${BROWSER_STABILIZE_MAX_WAIT_MS});
       }))()
     `);
   } catch {
@@ -202,50 +208,57 @@ function shouldTryBrowserHtml(url, status) {
 }
 
 function extractFromHtml(url, html, diagnostics = {}) {
-  const publishedAt = extractPublishedAt(html);
-  const structuredArticle = extractStructuredArticle(url, html, publishedAt, diagnostics);
-  const heuristicArticle = extractHeuristicArticle(url, html, publishedAt, diagnostics);
-  const mergedArticle = extractMergedArticle(url, html, publishedAt, diagnostics);
+  const $ = cheerio.load(html);
+  const publishedAt = extractPublishedAtFromDoc($);
   const dom = new JSDOM(html, { url, virtualConsole });
-  removeKnownNoise(dom.window.document);
-  normalizeMedia(dom.window.document);
-  const article = new Readability(dom.window.document).parse();
-
-  if (!article?.content) {
-    if (structuredArticle) return structuredArticle;
-    if (mergedArticle) return mergedArticle;
-    if (heuristicArticle) return heuristicArticle;
-    throw new Error("Could not extract readable article content");
-  }
-
-  const result = {
-    title: article.title || url,
-    byline: article.byline || "",
-    excerpt: article.excerpt || "",
-    content: article.content,
-    publishedAt,
-    textContent: article.textContent || "",
-    length: article.length || 0,
-    url
-  };
-
+  let article;
   try {
-    validateArticle(result, diagnostics, "readability");
-    result.diagnostics = {
-      ...diagnostics,
-      parser: "readability"
-    };
-    return result;
-  } catch (error) {
-    if (structuredArticle) return structuredArticle;
-    if (mergedArticle) return mergedArticle;
-    if (heuristicArticle) return heuristicArticle;
-    throw error;
+    removeKnownNoise(dom.window.document);
+    normalizeMedia(dom.window.document);
+    article = new Readability(dom.window.document).parse();
+  } finally {
+    dom.window.close();
   }
+
+  let primaryError = null;
+  if (article?.content) {
+    const result = {
+      title: article.title || url,
+      byline: article.byline || "",
+      excerpt: article.excerpt || "",
+      content: article.content,
+      publishedAt,
+      textContent: article.textContent || "",
+      length: article.length || 0,
+      url
+    };
+    try {
+      validateArticle(result, diagnostics, "readability");
+      result.diagnostics = {
+        ...diagnostics,
+        parser: "readability"
+      };
+      return result;
+    } catch (error) {
+      primaryError = error;
+    }
+  }
+
+  const structuredArticle = extractStructuredArticle(url, $, publishedAt, diagnostics);
+  if (structuredArticle) return structuredArticle;
+
+  const mergedArticle = extractMergedArticle(url, html, publishedAt, diagnostics);
+  if (mergedArticle) return mergedArticle;
+
+  const heuristicArticle = extractHeuristicArticle(url, html, publishedAt, diagnostics);
+  if (heuristicArticle) return heuristicArticle;
+
+  if (primaryError) throw primaryError;
+  throw new Error("Could not extract readable article content");
 }
 
 function discoverArticleVariants(html, baseUrl) {
-  const $ = require("cheerio").load(html);
+  const $ = cheerio.load(html);
   const urls = [];
   rememberArticleUrl(urls, baseUrl);
   const selectors = [
@@ -324,8 +337,41 @@ function validateArticle(article, diagnostics = {}, parser = "unknown") {
   }
 }
 
-function extractStructuredArticle(url, html, fallbackPublishedAt, diagnostics = {}) {
-  const $ = require("cheerio").load(html);
+const HEURISTIC_SELECTORS = [
+  "main article",
+  "article",
+  "[data-testid='BodyWrapper']",
+  "[data-testid='ArticleBody']",
+  "[data-testid='article-body']",
+  ".article__body",
+  ".article-body",
+  ".body__inner-container",
+  ".body__content",
+  ".content__article-body",
+  ".story-body",
+  ".post-content",
+  ".entry-content",
+  ".c-entry-content",
+  "[class*='ArticleBody']",
+  "[class*='articleBody']",
+  "[class*='article-body']"
+];
+
+const MERGED_SELECTORS = [
+  "article",
+  "main",
+  "[role='main']",
+  ".post-content",
+  ".article-body",
+  ".entry-content",
+  ".story-body",
+  ".content__article-body",
+  ".body__content",
+  ".body__inner-container"
+];
+
+function extractStructuredArticle(url, htmlOrDoc, fallbackPublishedAt, diagnostics = {}) {
+  const $ = typeof htmlOrDoc === "function" ? htmlOrDoc : cheerio.load(htmlOrDoc);
   const candidates = [];
 
   $("script[type='application/ld+json']").each((_, element) => {
@@ -376,28 +422,24 @@ function extractStructuredArticle(url, html, fallbackPublishedAt, diagnostics = 
 }
 
 function extractHeuristicArticle(url, html, fallbackPublishedAt, diagnostics = {}) {
-  const $ = require("cheerio").load(html);
-  removeCheerioNoise($);
+  return extractBySelectors(url, html, fallbackPublishedAt, diagnostics, {
+    selectors: HEURISTIC_SELECTORS,
+    parserName: "heuristic",
+    recordSelectorMatches: true
+  });
+}
 
-  const selectors = [
-    "main article",
-    "article",
-    "[data-testid='BodyWrapper']",
-    "[data-testid='ArticleBody']",
-    "[data-testid='article-body']",
-    ".article__body",
-    ".article-body",
-    ".body__inner-container",
-    ".body__content",
-    ".content__article-body",
-    ".story-body",
-    ".post-content",
-    ".entry-content",
-    ".c-entry-content",
-    "[class*='ArticleBody']",
-    "[class*='articleBody']",
-    "[class*='article-body']"
-  ];
+function extractMergedArticle(url, html, fallbackPublishedAt, diagnostics = {}) {
+  return extractBySelectors(url, html, fallbackPublishedAt, diagnostics, {
+    selectors: MERGED_SELECTORS,
+    parserName: "merged-heuristic",
+    recordSelectorMatches: false
+  });
+}
+
+function extractBySelectors(url, html, fallbackPublishedAt, diagnostics = {}, { selectors, parserName, recordSelectorMatches = false }) {
+  const $ = cheerio.load(html);
+  removeCheerioNoise($);
 
   const blocks = [];
   for (const selector of selectors) {
@@ -417,9 +459,9 @@ function extractHeuristicArticle(url, html, fallbackPublishedAt, diagnostics = {
         });
       }
     });
-    if (matches) {
+    if (recordSelectorMatches && matches) {
       diagnostics.selectorMatches.push({
-        parser: "heuristic",
+        parser: parserName,
         selector,
         matches
       });
@@ -459,87 +501,10 @@ function extractHeuristicArticle(url, html, fallbackPublishedAt, diagnostics = {
     url
   };
 
-  validateArticle(result, diagnostics, "heuristic");
+  validateArticle(result, diagnostics, parserName);
   result.diagnostics = {
     ...diagnostics,
-    parser: "heuristic",
-    containersFound: blocks.length,
-    usedMergedBlocks: blocks.length > 1
-  };
-  return result;
-}
-
-function extractMergedArticle(url, html, fallbackPublishedAt, diagnostics = {}) {
-  const $ = require("cheerio").load(html);
-  removeCheerioNoise($);
-  const candidates = [
-    "article",
-    "main",
-    "[role='main']",
-    ".post-content",
-    ".article-body",
-    ".entry-content",
-    ".story-body",
-    ".content__article-body",
-    ".body__content",
-    ".body__inner-container"
-  ];
-
-  const blocks = [];
-  for (const selector of candidates) {
-    $(selector).each((_, element) => {
-      const node = $(element);
-      const paragraphs = extractParagraphs($, node);
-      const text = cleanText(paragraphs.map((paragraph) => paragraph.text).join(" "));
-      if (text.length >= MIN_TEXT_LENGTH / 2) {
-        blocks.push({
-          selector,
-          text,
-          paragraphs,
-          length: text.length,
-          domIndex: domOrderIndex(node)
-        });
-      }
-    });
-  }
-
-  const merged = mergeContentBlocks(blocks);
-  if (!merged || merged.text.length < MIN_TEXT_LENGTH) return null;
-  diagnostics.containersFound = Math.max(diagnostics.containersFound || 0, blocks.length);
-  diagnostics.primarySelector = merged.primarySelector || blocks[0]?.selector || null;
-  diagnostics.nodesExtracted = Math.max(diagnostics.nodesExtracted || 0, merged.paragraphs.length);
-
-  const title = cleanText(
-    $("meta[property='og:title']").attr("content") ||
-      $("meta[name='twitter:title']").attr("content") ||
-      $("h1").first().text() ||
-      $("title").text()
-  );
-  const byline = cleanText(
-    $("[rel='author']").first().text() ||
-      $("[class*='byline']").first().text() ||
-      $("[data-testid*='Byline']").first().text()
-  );
-  const content = merged.paragraphs
-    .filter((paragraph) => paragraph.text.length > 30)
-    .map((paragraph) => paragraph.html || `<p>${escapeHtml(paragraph.text)}</p>`)
-    .join("");
-
-  const result = {
-    title: title || url,
-    byline,
-    excerpt: cleanText($("meta[name='description']").attr("content") || $("meta[property='og:description']").attr("content")),
-    content,
-    publishedAt: fallbackPublishedAt,
-    textContent: merged.text,
-    length: merged.text.length,
-    url
-  };
-
-  validateArticle(result, diagnostics, "merged-heuristic");
-  result.diagnostics = {
-    ...diagnostics,
-    parser: "merged-heuristic",
+    parser: parserName,
     containersFound: blocks.length,
     usedMergedBlocks: blocks.length > 1
   };
@@ -725,8 +690,7 @@ function normalizeMedia(document) {
   }
 }
 
-function extractPublishedAt(html) {
-  const $ = require("cheerio").load(html);
+function extractPublishedAtFromDoc($) {
   const candidates = [
     $("meta[property='article:published_time']").attr("content"),
     $("meta[name='article:published_time']").attr("content"),

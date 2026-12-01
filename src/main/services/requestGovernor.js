@@ -4,6 +4,7 @@ const { classifyFailure, createTraceId } = require("./requestClassification");
 const DEFAULT_SUCCESS_TTL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_NEGATIVE_TTL_MS = 45 * 60 * 1000;
 const DEFAULT_ERROR_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_MAX_CACHE_ENTRIES = 500;
 
 class RequestGovernor {
   constructor({
@@ -11,13 +12,15 @@ class RequestGovernor {
     maxRetries = 1,
     successTtlMs = DEFAULT_SUCCESS_TTL_MS,
     negativeTtlMs = DEFAULT_NEGATIVE_TTL_MS,
-    errorTtlMs = DEFAULT_ERROR_TTL_MS
+    errorTtlMs = DEFAULT_ERROR_TTL_MS,
+    maxCacheEntries = DEFAULT_MAX_CACHE_ENTRIES
   } = {}) {
     this.minIntervalMs = minIntervalMs;
     this.maxRetries = maxRetries;
     this.successTtlMs = successTtlMs;
     this.negativeTtlMs = negativeTtlMs;
     this.errorTtlMs = errorTtlMs;
+    this.maxCacheEntries = maxCacheEntries;
     this.inflight = new Map();
     this.cache = new Map();
     this.domainNextAvailableAt = new Map();
@@ -63,7 +66,7 @@ class RequestGovernor {
       logUrl
     })
       .then((result) => {
-        this.cache.set(cacheKey, {
+        this._setCache(cacheKey, {
           kind: "success",
           value: result,
           expiresAt: Date.now() + ttlForResult(result, this.successTtlMs, this.negativeTtlMs)
@@ -71,7 +74,7 @@ class RequestGovernor {
         return result;
       })
       .catch((error) => {
-        this.cache.set(cacheKey, {
+        this._setCache(cacheKey, {
           kind: "error",
           error,
           expiresAt: Date.now() + ttlForError(error, this.errorTtlMs)
@@ -87,7 +90,7 @@ class RequestGovernor {
   }
 
   async _requestWithGovernance(url, domain, options) {
-    const waitMs = this._getWaitMs(domain);
+    const waitMs = this._reserveDomainSlot(domain);
     if (waitMs > 0) {
       await sleep(waitMs);
     }
@@ -150,13 +153,35 @@ class RequestGovernor {
     throw new Error(`Request failed: ${url}`);
   }
 
-  _getWaitMs(domain) {
-    const next = this.domainNextAvailableAt.get(domain) || 0;
-    return Math.max(0, next - Date.now());
+  _reserveDomainSlot(domain) {
+    const now = Date.now();
+    const scheduled = Math.max(now, this.domainNextAvailableAt.get(domain) || 0);
+    if (this.minIntervalMs > 0 && domain) {
+      this.domainNextAvailableAt.set(domain, scheduled + this.minIntervalMs);
+    }
+    return Math.max(0, scheduled - now);
   }
 
   _bumpDomain(domain) {
-    this.domainNextAvailableAt.set(domain, Date.now() + this.minIntervalMs);
+    if (this.minIntervalMs > 0 && domain) {
+      this.domainNextAvailableAt.set(domain, Date.now() + this.minIntervalMs);
+    }
+  }
+
+  _setCache(key, entry) {
+    if (this.cache.has(key)) this.cache.delete(key);
+    this.cache.set(key, entry);
+    if (this.cache.size <= this.maxCacheEntries) return;
+    const now = Date.now();
+    for (const [cachedKey, cachedEntry] of this.cache) {
+      if (now > cachedEntry.expiresAt) {
+        this.cache.delete(cachedKey);
+      }
+      if (this.cache.size <= this.maxCacheEntries) return;
+    }
+    while (this.cache.size > this.maxCacheEntries) {
+      this.cache.delete(this.cache.keys().next().value);
+    }
   }
 }
 

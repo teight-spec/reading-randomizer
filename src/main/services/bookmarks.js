@@ -104,13 +104,16 @@ function walkBookmarkNode(node, folderPath, insideTargetFolder, targetNames, fou
   }
 
   if (nodeType === "url" && shouldCollect && node.url) {
-    sites.push({
-      id: stableSiteId(node.url),
-      title: nodeName || node.url,
-      url: node.url,
-      domain: getDomain(node.url),
-      folderPath: folderPath.join("/")
-    });
+    const safeUrl = normalizeBookmarkUrl(node.url);
+    if (safeUrl) {
+      sites.push({
+        id: stableSiteId(safeUrl),
+        title: nodeName || safeUrl,
+        url: safeUrl,
+        domain: getDomain(safeUrl),
+        folderPath: folderPath.join("/")
+      });
+    }
   }
 
   for (const child of node.children || []) {

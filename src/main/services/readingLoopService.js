@@ -42,7 +42,7 @@ class ReadingLoopService {
     this.knowledgeDatabase = knowledgeDatabase;
     this.extractReaderArticle = extractReaderArticle;
     this.siteStore = siteStore;
-    this.logPath = logPath || process.env.SUIYUE_LOOP_LOG_FILE || "/tmp/rr-pr1-isolated-loop.log";
+    this.logPath = logPath || process.env.SUIYUE_LOOP_LOG_FILE || (userDataPath ? path.join(userDataPath, "reading-loop.log") : defaultLogPath());
   }
 
   async getState() {
@@ -50,9 +50,12 @@ class ReadingLoopService {
   }
 
   async open() {
-    const opened = startOpen(await this.store.load(), Date.now());
+    let opened;
+    await this.store.mutate((loaded) => {
+      opened = startOpen(loaded, Date.now());
+      return { state: opened.state };
+    });
     let state = opened.state;
-    await this.store.save(state);
 
     if (opened.decision === "resume") {
       const payload = await this.loadArticle(state.current.articleUrl, { resume: true });
@@ -110,16 +113,21 @@ class ReadingLoopService {
     }
 
     if (preview.decision === "end") {
+      let endedState = preview.state;
+      await this.store.mutate((latest) => {
+        const result = recordSkip(latest, Date.now());
+        endedState = result.state;
+        return { state: endedState };
+      });
       if (preview.skippedUrl) {
         await this.historyStore?.unmarkOpened?.(preview.skippedUrl);
       }
-      await this.store.save(preview.state);
       await this.log("skip", {
         skippedUrl: preview.skippedUrl,
         decision: preview.decision,
-        skipCount: preview.state.session?.skipCount
+        skipCount: endedState.session?.skipCount
       });
-      return { mode: "end", loop: preview.state };
+      return { mode: "end", loop: endedState };
     }
 
     const exclude = excludedUrls(current, Date.now());
@@ -136,30 +144,41 @@ class ReadingLoopService {
     if (preview.skippedUrl) {
       await this.historyStore?.unmarkOpened?.(preview.skippedUrl);
     }
-    const assigned = assignCurrent(preview.state, this.metaFromPayload(picked), {
-      via: "replace",
-      enteredBody: true
+    let assigned;
+    await this.store.mutate((latest) => {
+      const latestSkip = recordSkip(latest, Date.now());
+      assigned = assignCurrent(latestSkip.state, this.metaFromPayload(picked), {
+        via: "replace",
+        enteredBody: true
+      });
+      return { state: assigned };
     });
-    await this.store.save(assigned);
     await this.markCurrentOpened(picked);
     await this.log("skip_replace", { articleUrl: picked.article.url });
     return this.wrap("replace", await this.withConfiguredSources(picked), assigned);
   }
 
   async cross(progress = {}) {
-    const current = await this.store.load();
-    if (!isUnfinished(current)) {
-      if (current.pendingInvite?.articleUrl) {
-        const payload = await this.loadArticle(current.pendingInvite.articleUrl, { resume: false });
-        const inviteReason = current.pendingInvite.inviteReason || this.reasonFor(payload);
-        return this.wrap("invite", payload, current, { inviteKind: "nextAfterCross", inviteReason });
+    let crossed = null;
+    let earlyResult = null;
+    await this.store.mutate((latest) => {
+      if (!isUnfinished(latest)) {
+        earlyResult = latest;
+        return { state: latest };
+      }
+      crossed = markCrossed(latest, Date.now());
+      return { state: crossed };
+    });
+    if (earlyResult) {
+      if (earlyResult.pendingInvite?.articleUrl) {
+        const payload = await this.loadArticle(earlyResult.pendingInvite.articleUrl, { resume: false });
+        const inviteReason = earlyResult.pendingInvite.inviteReason || this.reasonFor(payload);
+        return this.wrap("invite", payload, earlyResult, { inviteKind: "nextAfterCross", inviteReason });
       }
       await this.log("cross_noop", {});
-      return { mode: "noop", loop: current };
+      return { mode: "noop", loop: earlyResult };
     }
 
-    const crossed = markCrossed(current, Date.now());
-    await this.store.save(crossed);
     const snapshot = await this.persistCrossedSnapshot(crossed, progress);
     await this.log("cross", {
       articleUrl: crossed.current?.articleUrl,
@@ -171,23 +190,30 @@ class ReadingLoopService {
     if (!shouldOfferBookmark({
       isResume: false,
       hasCrossed: true,
-      alreadyResolved: hasPendingBookmark(crossed) && false,
+      alreadyResolved: false,
       marks,
       articleUrl
     })) {
       return { ...invited, snapshot };
     }
-    const withBookmark = setPendingBookmark(invited.loop, pickBookmarkMark(marks), articleUrl);
-    await this.store.save(withBookmark);
+    let withBookmark;
+    await this.store.mutate((latest) => {
+      const latestMarks = marksFor(latest, articleUrl);
+      withBookmark = setPendingBookmark(latest, pickBookmarkMark(latestMarks.length ? latestMarks : marks), articleUrl);
+      return { state: withBookmark };
+    });
     await this.log("cross_bookmark", { hasNote: Boolean(withBookmark.pendingBookmark?.note) });
     return this.wrap("bookmark", {}, withBookmark, { bookmark: withBookmark.pendingBookmark, snapshot });
   }
 
   async saveMark(payload = {}) {
-    const current = await this.store.load();
-    const articleUrl = payload.articleUrl || current.current?.articleUrl;
-    const result = addMarkToState(current, articleUrl, payload, Date.now());
-    await this.store.save(result.state);
+    let result;
+    let articleUrl;
+    await this.store.mutate((current) => {
+      articleUrl = payload.articleUrl || current.current?.articleUrl;
+      result = addMarkToState(current, articleUrl, payload, Date.now());
+      return { state: result.state };
+    });
     await this.log("save_mark", { articleUrl, hasNote: Boolean(result.mark?.note) });
     return {
       mark: result.mark,
@@ -197,8 +223,11 @@ class ReadingLoopService {
   }
 
   async resolveBookmark(payload = {}) {
-    const next = resolvePendingBookmark(await this.store.load());
-    await this.store.save(next);
+    let next;
+    await this.store.mutate((current) => {
+      next = resolvePendingBookmark(current);
+      return { state: next };
+    });
     await this.log("bookmark_resolved", { action: payload.action || "dismiss" });
     if (next.pendingInvite?.articleUrl) {
       const article = await this.loadArticle(next.pendingInvite.articleUrl, { resume: false });
@@ -209,8 +238,11 @@ class ReadingLoopService {
   }
 
   async accept() {
-    const accepted = acceptInvite(await this.store.load(), Date.now());
-    await this.store.save(accepted);
+    let accepted;
+    await this.store.mutate((current) => {
+      accepted = acceptInvite(current, Date.now());
+      return { state: accepted };
+    });
     const url = accepted.current?.articleUrl;
     const payload = url ? await this.loadArticle(url, { resume: accepted.current?.via === "resume" }) : {
       site: null,
@@ -230,14 +262,21 @@ class ReadingLoopService {
       await this.log("adopt_legacy_seat_skipped", { articleUrl: seat.articleUrl });
       return state;
     }
-    const adopted = assignCurrent(state, {
-      articleUrl: seat.articleUrl,
-      articleTitle: seat.articleTitle,
-      siteId: seat.siteId,
-      siteTitle: seat.siteTitle,
-      siteDomain: seat.siteDomain
-    }, { via: "resume", enteredBody: true });
-    await this.store.save(adopted);
+    let adopted;
+    await this.store.mutate((latest) => {
+      if (isUnfinished(latest) || latest.pendingInvite?.articleUrl) {
+        adopted = latest;
+        return { state: latest };
+      }
+      adopted = assignCurrent(latest, {
+        articleUrl: seat.articleUrl,
+        articleTitle: seat.articleTitle,
+        siteId: seat.siteId,
+        siteTitle: seat.siteTitle,
+        siteDomain: seat.siteDomain
+      }, { via: "resume", enteredBody: true });
+      return { state: adopted };
+    });
     await this.log("adopt_legacy_seat", { articleUrl: seat.articleUrl });
     return adopted;
   }
@@ -247,7 +286,6 @@ class ReadingLoopService {
     if (excludeCurrent && state.current?.articleUrl) exclude.push(state.current.articleUrl);
     const picked = await this.pickNext(exclude);
     if (!picked.article) {
-      await this.store.save(state);
       await this.log("invite_empty", { inviteKind });
       return this.wrap(
         inviteKind === "nextAfterCross" ? "emptyAfterCross" : "empty",
@@ -258,12 +296,12 @@ class ReadingLoopService {
     const inviteReason = this.reasonFor(picked);
     const meta = { ...this.metaFromPayload(picked), inviteReason };
     let nextState;
-    if (inviteKind === "nextAfterCross") {
-      nextState = setPendingInvite(state, meta);
-    } else {
-      nextState = assignCurrent(state, meta, { via: "invite", enteredBody: false });
-    }
-    await this.store.save(nextState);
+    await this.store.mutate((latest) => {
+      nextState = inviteKind === "nextAfterCross"
+        ? setPendingInvite(latest, meta)
+        : assignCurrent(latest, meta, { via: "invite", enteredBody: false });
+      return { state: nextState };
+    });
     await this.log("invite", { inviteKind, articleUrl: picked.article.url });
     return this.wrap("invite", await this.withConfiguredSources(picked), nextState, { inviteKind, inviteReason });
   }

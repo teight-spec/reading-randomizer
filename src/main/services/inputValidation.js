@@ -292,6 +292,69 @@ function objectValue(value, label) {
   return value;
 }
 
+function validateLoopCrossPayload(value) {
+  if (value === undefined || value === null) return {};
+  const payload = objectValue(value, "Loop cross payload");
+  const result = {
+    activeMs: boundedInteger(payload.activeMs, { label: "Active reading time", min: 0, max: 86_400_000, fallback: 0 }),
+    maxScrollDepth: boundedUnit(payload.maxScrollDepth, { label: "Scroll depth", fallback: 0 }),
+    progressPercent: boundedNumber(payload.progressPercent, { label: "Reading progress", min: 0, max: 100, fallback: 0 })
+  };
+  if (payload.articleUrl) {
+    result.articleUrl = normalizeHttpUrl(payload.articleUrl, { label: "Article URL" });
+  }
+  if (payload.articleTitle !== undefined) {
+    result.articleTitle = boundedString(payload.articleTitle, { label: "Article title", maxLength: 500 });
+  }
+  if (payload.siteId !== undefined) {
+    result.siteId = boundedString(payload.siteId, { label: "Site ID", maxLength: 512 });
+  }
+  if (payload.siteTitle !== undefined) {
+    result.siteTitle = boundedString(payload.siteTitle, { label: "Site title", maxLength: 300 });
+  }
+  if (payload.siteDomain !== undefined) {
+    result.siteDomain = boundedString(payload.siteDomain, { label: "Site domain", maxLength: 255 });
+  }
+  if (payload.anchor !== undefined) {
+    result.anchor = validateReadingAnchor(payload.anchor);
+  }
+  return result;
+}
+
+function validateReadingMarkPayload(value) {
+  const payload = objectValue(value, "Reading mark");
+  const result = {
+    quote: boundedString(payload.quote ?? payload.text, { label: "Quote", maxLength: 1000, required: true }),
+    note: boundedString(payload.note, { label: "Note", maxLength: 500 })
+  };
+  if (payload.articleUrl) {
+    result.articleUrl = normalizeHttpUrl(payload.articleUrl, { label: "Article URL" });
+  }
+  if (payload.paragraphIndex !== undefined && payload.paragraphIndex !== null) {
+    result.paragraphIndex = boundedInteger(payload.paragraphIndex, {
+      label: "Paragraph index",
+      min: 0,
+      max: 100_000
+    });
+  }
+  if (payload.charOffset !== undefined && payload.charOffset !== null) {
+    result.charOffset = boundedInteger(payload.charOffset, {
+      label: "Character offset",
+      min: 0,
+      max: 200_000
+    });
+  }
+  return result;
+}
+
+function validateResolveBookmarkPayload(value) {
+  if (value === undefined || value === null) return { action: "dismiss" };
+  const payload = objectValue(value, "Bookmark resolution");
+  const action = boundedString(payload.action || "dismiss", { label: "Bookmark action", maxLength: 32 });
+  if (!["dismiss", "view"].includes(action)) throw new Error("Unsupported bookmark action");
+  return { action };
+}
+
 module.exports = {
   boundedId,
   boundedString,
@@ -303,11 +366,14 @@ module.exports = {
   validateBypassSource,
   validateKnowledgeFilters,
   validateKnowledgePatch,
+  validateLoopCrossPayload,
   validateOnboardingSelection,
   validateReadingAnchor,
+  validateReadingMarkPayload,
   validateReadingProgress,
   validateRereadPlace,
   validateRendererError,
+  validateResolveBookmarkPayload,
   validateShelfItem,
   validateSitePatch,
   validateSitePayload,

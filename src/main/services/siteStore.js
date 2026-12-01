@@ -20,6 +20,11 @@ class SiteStore {
   }
 
   async load() {
+    await this.operationPromise.catch(() => {});
+    return this.loadUnlocked();
+  }
+
+  async loadUnlocked() {
     try {
       const raw = await fs.readFile(this.filePath, "utf8");
       const data = { ...EMPTY_SOURCES, ...JSON.parse(raw) };
@@ -241,7 +246,7 @@ class SiteStore {
 
   async mutate(mutator) {
     const operation = this.operationPromise.catch(() => {}).then(async () => {
-      const data = await this.load();
+      const data = await this.loadUnlocked();
       const result = await mutator(data);
       await this.save(data);
       return result;

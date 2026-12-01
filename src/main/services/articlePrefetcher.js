@@ -41,20 +41,20 @@ class ArticlePrefetcher {
   }
 
   async consume(options = {}) {
-    this.extraExcludeUrls = Array.isArray(options.excludeUrls) ? [...options.excludeUrls] : [];
-    if (this.extraExcludeUrls.length) this.currentPromise = null;
-    let result = await this.start();
-    if (result?.article?.url && this.extraExcludeUrls.includes(result.article.url)) {
+    const excludeUrls = Array.isArray(options.excludeUrls) ? [...options.excludeUrls] : [];
+    let result = excludeUrls.length
+      ? await this.prepareNext({ excludeUrls })
+      : await this.start();
+    if (result?.article?.url && excludeUrls.includes(result.article.url)) {
       this.currentPromise = null;
-      result = await this.start();
+      result = await this.prepareNext({ excludeUrls });
     }
     this.currentPromise = null;
-    this.extraExcludeUrls = [];
     this.start();
     return result;
   }
 
-  async prepareNext() {
+  async prepareNext({ excludeUrls = [] } = {}) {
     const sites = await this.siteStore.listActiveSites();
     if (!sites.length) {
       return {
@@ -67,7 +67,7 @@ class ArticlePrefetcher {
       };
     }
     this.historyStore.setActiveSiteIds(sites.map((site) => site.id));
-    const readUrls = await this.getReadUrlSet();
+    const readUrls = await this.getReadUrlSet({ extraExcludeUrls: excludeUrls });
     const cached = await this.articleCache.getAnyReady(sites.map((site) => site.id), readUrls);
     if (cached) {
       return {
@@ -148,7 +148,7 @@ class ArticlePrefetcher {
         readerArticle: cached.readerArticle,
         readerError: null,
         skippedSites,
-        sites: await this.siteStore.listActiveSites(),
+        sites,
         cacheHit: true
       };
     }
@@ -163,7 +163,7 @@ class ArticlePrefetcher {
           readerArticle,
           readerError: null,
           skippedSites,
-          sites: await this.siteStore.listActiveSites()
+          sites
         };
       } catch (error) {
         await this.articleCache.putFailed(site, article, error);
@@ -181,7 +181,7 @@ class ArticlePrefetcher {
       readerArticle: null,
       readerError: "No valid article found for this site",
       skippedSites,
-      sites: await this.siteStore.listActiveSites()
+      sites
     };
   }
 
@@ -273,12 +273,13 @@ class ArticlePrefetcher {
     }
   }
 
-  async getReadUrlSet({ now = Date.now() } = {}) {
+  async getReadUrlSet({ now = Date.now(), extraExcludeUrls = [] } = {}) {
     const history = await this.historyStore.load();
     return new Set([
       ...urlsWithinOpenedCooldown(history.openedArticles, now, undefined, "openedAt"),
       ...urlsWithinOpenedCooldown(history.readArticles, now, undefined, "readAt"),
-      ...(this.extraExcludeUrls || [])
+      ...(this.extraExcludeUrls || []),
+      ...(extraExcludeUrls || [])
     ]);
   }
 
@@ -286,15 +287,6 @@ class ArticlePrefetcher {
     await this.historyStore.markSiteVisited(site);
     await this.historyStore.markOpened(site, article);
   }
-}
-
-function withTimeout(promise, timeoutMs, fallbackValue) {
-  return Promise.race([
-    promise,
-    new Promise((resolve) => {
-      setTimeout(() => resolve(fallbackValue), timeoutMs);
-    })
-  ]);
 }
 
 async function settleWithConcurrency(items, concurrency, worker) {

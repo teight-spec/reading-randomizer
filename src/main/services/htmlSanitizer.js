@@ -62,14 +62,17 @@ const DROP_WITH_CONTENT = new Set([
   "iframe",
   "input",
   "link",
+  "math",
   "meta",
   "noscript",
   "object",
   "script",
   "select",
   "style",
+  "svg",
   "template",
   "textarea",
+  "title",
   "video"
 ]);
 
@@ -85,58 +88,63 @@ const TAG_ATTRIBUTES = {
 };
 
 function sanitizeArticleHtml(html = "", baseUrl = "") {
+  const resolvedBaseUrl = safeBaseUrl(baseUrl);
   const dom = new JSDOM(`<!doctype html><body>${String(html || "")}</body>`, {
-    url: safeBaseUrl(baseUrl)
+    url: resolvedBaseUrl
   });
-  const { document } = dom.window;
+  try {
+    const { document } = dom.window;
 
-  for (const element of [...document.body.querySelectorAll("*")]) {
-    const tag = element.tagName.toLowerCase();
-    if (ALLOWED_TAGS.has(tag)) continue;
-    if (DROP_WITH_CONTENT.has(tag)) {
-      element.remove();
-    } else {
-      element.replaceWith(...element.childNodes);
-    }
-  }
-
-  for (const element of document.body.querySelectorAll("*")) {
-    const tag = element.tagName.toLowerCase();
-    const tagAttributes = TAG_ATTRIBUTES[tag] || new Set();
-    for (const attribute of [...element.attributes]) {
-      const name = attribute.name.toLowerCase();
-      if (!GLOBAL_ATTRIBUTES.has(name) && !tagAttributes.has(name)) {
-        element.removeAttribute(attribute.name);
-      }
-    }
-
-    if (tag === "a") {
-      normalizeUrlAttribute(element, "href", baseUrl, new Set(["http:", "https:"]));
-      if (element.hasAttribute("href")) {
-        element.setAttribute("target", "_blank");
-        element.setAttribute("rel", "noreferrer noopener");
-      }
-    }
-    if (tag === "img") {
-      normalizeUrlAttribute(element, "src", baseUrl, new Set(["https:"]));
-      if (!element.hasAttribute("src")) {
+    for (const element of [...document.body.querySelectorAll("*")]) {
+      const tag = element.tagName.toLowerCase();
+      if (ALLOWED_TAGS.has(tag)) continue;
+      if (DROP_WITH_CONTENT.has(tag)) {
         element.remove();
-        continue;
+      } else {
+        element.replaceWith(...element.childNodes);
       }
-      element.setAttribute("loading", "lazy");
-      element.setAttribute("decoding", "async");
-      element.setAttribute("referrerpolicy", "no-referrer");
     }
-    if (tag === "blockquote" || tag === "q") {
-      normalizeUrlAttribute(element, "cite", baseUrl, new Set(["http:", "https:"]));
-    }
-    if (tag === "td" || tag === "th") {
-      clampIntegerAttribute(element, "colspan", 1, 20);
-      clampIntegerAttribute(element, "rowspan", 1, 200);
-    }
-  }
 
-  return document.body.innerHTML;
+    for (const element of document.body.querySelectorAll("*")) {
+      const tag = element.tagName.toLowerCase();
+      const tagAttributes = TAG_ATTRIBUTES[tag] || new Set();
+      for (const attribute of [...element.attributes]) {
+        const name = attribute.name.toLowerCase();
+        if (!GLOBAL_ATTRIBUTES.has(name) && !tagAttributes.has(name)) {
+          element.removeAttribute(attribute.name);
+        }
+      }
+
+      if (tag === "a") {
+        normalizeUrlAttribute(element, "href", resolvedBaseUrl, new Set(["http:", "https:"]));
+        if (element.hasAttribute("href")) {
+          element.setAttribute("target", "_blank");
+          element.setAttribute("rel", "noreferrer noopener");
+        }
+      }
+      if (tag === "img") {
+        normalizeUrlAttribute(element, "src", resolvedBaseUrl, new Set(["https:"]));
+        if (!element.hasAttribute("src")) {
+          element.remove();
+          continue;
+        }
+        element.setAttribute("loading", "lazy");
+        element.setAttribute("decoding", "async");
+        element.setAttribute("referrerpolicy", "no-referrer");
+      }
+      if (tag === "blockquote" || tag === "q") {
+        normalizeUrlAttribute(element, "cite", resolvedBaseUrl, new Set(["http:", "https:"]));
+      }
+      if (tag === "td" || tag === "th") {
+        clampIntegerAttribute(element, "colspan", 1, 20);
+        clampIntegerAttribute(element, "rowspan", 1, 200);
+      }
+    }
+
+    return document.body.innerHTML;
+  } finally {
+    dom.window.close();
+  }
 }
 
 function normalizeUrlAttribute(element, attribute, baseUrl, protocols) {
