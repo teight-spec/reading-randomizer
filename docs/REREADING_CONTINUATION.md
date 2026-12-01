@@ -16,3 +16,12 @@
 4. 只在独立测试资料中检查截面、焦点、快捷键和原生退出；不访问私人库和在线来源。
 
 参考决定：[W3C Text Position Selector](https://www.w3.org/TR/annotation-model/#text-position-selector) 提醒偏移与内容版本相关（此处不是 Web Annotation 导出格式）；[SQLite UPSERT](https://www.sqlite.org/lang_upsert.html) 处理逐篇位置的原子替换。
+
+
+## 成果与复验
+
+- `npm run verify` 通过 128 项：新增 SQLite 重开和逐篇位置、正文修复后不定位旧版本、300 个连续滚动事件只批量落盘一次、短时写入失败与顺序测试。没有写原文复制，位置不计入日读稿数。
+- `npm run test:local-reader-continuation` 在 macOS 的两次真实 Electron 进程中验证了合成馆藏。第一个窗口读到 512 段中的第 212 段后立刻关窗；第二个 980 宽的窗口从「接着读」打开同一段并恢复读区焦点。正文末尾查找、Esc 返回和「从头读」都不覆盖之前的位置；无外部 HTTP 资源。应用不再靠截图是否成功才完成验收。
+- 窗口关闭有 900 ms 上限，常规退出保持已有数据库关闭顺序；短时读写异常不阻塞正在看的文章，不宣称系统强杀可保留未落盘位置。未使用用户资料、Windows 实机或真实网络服务。
+
+复验隔离状态：脚本创建只含合成文章的临时 SQLite；Electron 进程不启用来源网络或模型 API。运行方法适用于装好 Electron 的开发环境，不影响已安装「随阅」或日常书库。

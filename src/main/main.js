@@ -38,6 +38,7 @@ const {
   validateKnowledgePatch,
   validateOnboardingSelection,
   validateReadingProgress,
+  validateRereadPlace,
   validateRendererError,
   validateShelfItem,
   validateSitePatch,
@@ -120,6 +121,17 @@ function createWindow() {
   attachWindowDiagnostics(mainWindow, "main");
   attachRendererLifecycleDiagnostics(mainWindow, "main");
   secureMainWindow(mainWindow);
+  let allowClose = false, pendingClose = null;
+  const window = mainWindow;
+  window.on("close", (event) => {
+    if (knowledgeQuitStarted || allowClose) return;
+    event.preventDefault();
+    if (pendingClose) return;
+    pendingClose = boundedFlush(() => flushRendererReadingProgress([window]), 900).catch(() => null).finally(() => {
+      allowClose = true;
+      if (!window.isDestroyed()) window.close();
+    });
+  });
 
   mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
 }
@@ -207,10 +219,19 @@ app.on("before-quit", (event) => {
   });
 });
 
-async function flushRendererReadingProgress() {
-  const windows = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());
-  await Promise.all(windows.map((win) => win.webContents.executeJavaScript(
-    "Promise.resolve(window.ReaderProgressTracker && window.ReaderProgressTracker.flush ? window.ReaderProgressTracker.flush() : null)",
+async function boundedFlush(action, limit) {
+  let timer;
+  try {
+    await Promise.race([Promise.resolve().then(action), new Promise((resolve) => { timer = setTimeout(resolve, limit); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function flushRendererReadingProgress(windows = [mainWindow]) {
+  const live = windows.filter((win) => win && !win.isDestroyed());
+  await Promise.all(live.map((win) => win.webContents.executeJavaScript(
+    "Promise.allSettled([Promise.resolve().then(() => window.ReaderProgressTracker?.flush()), Promise.resolve().then(() => window.KnowledgeUI?.flushPlace())]).then(() => null)",
     true
   ).catch(() => null)));
 }
@@ -333,6 +354,14 @@ function registerIpcHandlers() {
     knowledgeDatabase.getArticle(positiveInteger(articleId, "Article ID"), { includeBody: false }));
   handleIpc("knowledge:text", async (_event, articleId) =>
     knowledgeDatabase.getLibraryText(positiveInteger(articleId, "Article ID")));
+
+  handleIpc("knowledge:openReread", async (_event, id) =>
+    knowledgeDatabase.openSavedReread(positiveInteger(id, "Article ID")));
+  handleIpc("knowledge:saveRereadPlace", async (_event, id, place) => {
+    if (!knowledgeDatabase?.isOpen?.()) return { saved: false, reason: "closed" };
+    return knowledgeDatabase.saveRereadPlace(positiveInteger(id, "Article ID"), validateRereadPlace(place));
+  });
+  handleIpc("knowledge:latestReread", async () => knowledgeDatabase.getLatestReread());
 
   handleIpc("knowledge:get", async (_event, articleId) => {
     return knowledgeDatabase.getArticle(positiveInteger(articleId, "Article ID"));

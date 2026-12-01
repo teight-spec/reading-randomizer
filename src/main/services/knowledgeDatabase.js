@@ -94,6 +94,14 @@ class KnowledgeDatabase {
       CREATE INDEX IF NOT EXISTS articles_status_idx
         ON articles(knowledge_status);
 
+      CREATE TABLE IF NOT EXISTS reread_places (
+        article_id INTEGER PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL,
+        text_offset INTEGER NOT NULL CHECK (text_offset >= 0),
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS reread_places_latest_idx ON reread_places(updated_at DESC, article_id DESC);
+
       CREATE TABLE IF NOT EXISTS summaries (
         article_id INTEGER PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE,
         thesis TEXT NOT NULL,
@@ -727,12 +735,74 @@ class KnowledgeDatabase {
     return row?.text?.trim() ? row.text : null;
   }
 
+  // Reading position is separate from the daily loop and never affects the issue counter.
+  openSavedReread(articleId) {
+    const row = this.db.prepare(`
+      SELECT a.content_hash AS hash, a.content_text AS text, p.revision, p.text_offset AS offset
+      FROM articles a LEFT JOIN reread_places p ON p.article_id = a.id WHERE a.id = ?
+    `).get(articleId);
+    if (!row?.text?.trim()) return null;
+    const revision = row.hash || hashText(row.text);
+    const savedOffset = row.revision === revision && Number.isSafeInteger(row.offset) &&
+      row.offset > 0 && row.offset < row.text.length ? row.offset : null;
+    return { text: row.text, revision, savedOffset };
+  }
+
+  saveRereadPlace(articleId, { revision, offset }) {
+    if (!/^[0-9a-f]{64}$/.test(revision) || !Number.isSafeInteger(offset) || offset < 0) {
+      return { saved: false, reason: "invalid" };
+    }
+    return this.transaction(() => {
+      // Legacy rows may lack a stored digest. Normal saves don't serialize the body.
+      const row = this.db.prepare(`
+        SELECT content_hash AS hash, length(content_text) AS characters,
+               CASE WHEN COALESCE(content_hash, '') = '' THEN content_text END AS legacy
+        FROM articles WHERE id = ?
+      `).get(articleId);
+      if (!row?.characters || revision !== (row.hash || hashText(row.legacy))) {
+        return { saved: false, reason: "stale" };
+      }
+      // SQLite counts Unicode scalars rather than UTF-16 units. Only check a
+      // full string in the uncommon tail where a surrogate pair could differ.
+      if (offset >= row.characters && offset >= (row.legacy || this.getLibraryText(articleId) || "").length)
+        return { saved: false, reason: "invalid" };
+      if (offset === 0) {
+        this.db.prepare("DELETE FROM reread_places WHERE article_id = ?").run(articleId);
+      } else {
+        this.db.prepare(`
+          INSERT INTO reread_places (article_id, revision, text_offset, updated_at)
+          VALUES (?, ?, ?, ?) ON CONFLICT(article_id) DO UPDATE SET
+            revision = excluded.revision, text_offset = excluded.text_offset, updated_at = excluded.updated_at
+        `).run(articleId, revision, offset, nowIso());
+      }
+      return { saved: true };
+    });
+  }
+
+  getLatestReread() {
+    // A missing legacy hash is possible. Verify those before offering a shortcut.
+    const rows = this.db.prepare(`
+      SELECT a.id, a.title, a.site_title AS site, p.updated_at AS updatedAt, p.revision,
+             CASE WHEN COALESCE(a.content_hash, '') = '' THEN a.content_text END AS legacy
+      FROM reread_places p JOIN articles a ON p.article_id = a.id
+      WHERE p.text_offset > 0 AND a.content_text IS NOT NULL
+        AND (a.content_hash = p.revision OR COALESCE(a.content_hash, '') = '')
+      ORDER BY p.updated_at DESC, p.article_id DESC LIMIT 8
+    `).all();
+    for (const { legacy, revision, ...article } of rows) {
+      if (legacy === null || hashText(legacy) === revision) return article;
+    }
+    return null;
+  }
+
   getArticle(articleId, { includeBody = true } = {}) {
     const row = this.db.prepare(`
       SELECT
         a.id, a.title, a.original_url, a.site_title, a.site_domain, a.author, a.published_at, a.excerpt,
         a.active_reading_ms, a.max_scroll_depth, a.knowledge_status, a.completed_at,
         ${HAS_TEXT} AS hasText, ${HAS_HTML} AS hasHtml, ${includeBody ? "a.content_html, a.content_text," : ""}
+        EXISTS (SELECT 1 FROM reread_places p WHERE p.article_id = a.id AND p.text_offset > 0
+                AND (p.revision = a.content_hash OR COALESCE(a.content_hash, '') = '')) AS hasRereadPlace,
         s.thesis, s.key_points_json, s.evidence_json, s.why_it_matters,
         s.entities_json, s.model, s.generated_at,
         c.slug AS category_slug, c.name AS category_name,
@@ -764,6 +834,7 @@ class KnowledgeDatabase {
       completedAt: row.completed_at,
       snapshotSaved: flags.snapshotSaved,
       offlineReadable: flags.offlineReadable,
+      hasRereadPlace: flags.offlineReadable && Boolean(row.hasRereadPlace),
       contentLabel: flags.contentLabel,
       thesis: row.thesis,
       keyPoints: parseJsonArray(row.key_points_json),

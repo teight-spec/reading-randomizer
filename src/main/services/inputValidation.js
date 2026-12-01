@@ -85,6 +85,14 @@ function validateKnowledgeFilters(value) {
   };
 }
 
+function validateRereadPlace(value) {
+  const payload = objectValue(value, "Reread position");
+  const revision = boundedString(payload.revision, { label: "Snapshot revision", maxLength: 64, required: true });
+  if (!/^[0-9a-f]{64}$/.test(revision)) throw new Error("Snapshot revision is invalid");
+  if (!Number.isSafeInteger(payload.offset)) throw new Error("Text position is invalid");
+  return { revision, offset: boundedInteger(payload.offset, { label: "Text position", min: 0, max: 32_000_000 }) };
+}
+
 function validateKnowledgePatch(value) {
   const patch = objectValue(value, "Knowledge patch");
   const result = {};
@@ -298,6 +306,7 @@ module.exports = {
   validateOnboardingSelection,
   validateReadingAnchor,
   validateReadingProgress,
+  validateRereadPlace,
   validateRendererError,
   validateShelfItem,
   validateSitePatch,

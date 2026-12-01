@@ -13,7 +13,9 @@ module.exports = function ({test, fs, path, assert, os}) {
     const api=w.readerApi={
       listKnowledgeCategories:async()=>db.listCategories(), listLibraryPage:async f=>db.listLibraryPage(f),
       getKnowledgeStats:async()=>db.getStats(),getLibraryOverview:async id=>db.getArticle(id,{includeBody:false}),
-      getLibraryText:async id=>{calls.read.push(id);return db.getLibraryText(id);},
+      openSavedReread:async id=>{calls.read.push(id);return db.openSavedReread(id);},
+      getLatestReread:async()=>db.getLatestReread(),
+      saveRereadPlace:async(id,place)=>db.saveRereadPlace(id,place),
       openExternalArticle:async url=>calls.open.push(url),
       updateKnowledgeArticle:async(id,p)=>{calls.save.push(id);return db.updateMetadata(id,p,{includeBody:false});}
     };
@@ -73,8 +75,8 @@ module.exports = function ({test, fs, path, assert, os}) {
     assert.equal($("#knowledgeMetadataForm").dataset.articleId,"3");
     $("#knowledgeMetadataForm").dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await settle(()=>call.save.length===1);
     assert.deepEqual(call.save,[3]); await settle(()=>$("#knowledgeMetadataForm") && $("#knowledgeMetadataForm").dataset.articleId==="3" && $("[data-knowledge-id]"));
-    const body=api.getLibraryText; let ready; api.getLibraryText=async id=>{await new Promise(r=>ready=r); return body(id);};
-    await ui.select(3); $('[data-knowledge-action="read"]').click(); await ui.select(2); ready();
+    const body=api.openSavedReread; let ready; api.openSavedReread=async id=>{await new Promise(r=>ready=r); return body(id);};
+    await ui.select(3); $('[data-knowledge-action="read"]').click(); await settle(()=>typeof ready==="function"); await ui.select(2); ready();
     await new Promise(r=>setTimeout(r,0)); assert.equal($("#knowledgeRereader").hidden,true);
     assert.equal($('[data-knowledge-action="read"]'),null);
     assert.ok($("#knowledgeDetail").textContent.includes("正文未保存"));

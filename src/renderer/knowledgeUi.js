@@ -1,6 +1,6 @@
 (() => {
   const state = { configured:false, categories:[], selectedId:null, article:null, searchTimer:null,
-    listEpoch:0, selectionEpoch:0, opened:0, rows:[], before:null, more:false, filter:null, rereader:null };
+    listEpoch:0, selectionEpoch:0, opened:0, rows:[], before:null, more:false, filter:null, rereader:null, placeTracker:null, placeTail:Promise.resolve(), latest:null, latestLoad:0, localLaunch:0 };
   const PAGE_SIZE = 40;
   const ui = {
     configure(options = {}) {
@@ -11,7 +11,7 @@
       this.elements = {
         view:$("knowledgeView"), reader:$("readerModeView"), button:$("knowledgeButton"), closeButton:$("closeKnowledgeButton"),
         search:$("knowledgeSearchInput"), category:$("knowledgeCategoryFilter"), status:$("knowledgeStatusFilter"),
-        stats:$("knowledgeStats"), list:$("knowledgeList"), detail:$("knowledgeDetail"), local:$("knowledgeRereader"),
+        stats:$("knowledgeStats"), continue:$("knowledgeContinue"), list:$("knowledgeList"), detail:$("knowledgeDetail"), local:$("knowledgeRereader"),
         back:$("closeRereader"), find:$("rereaderFind"), prev:$("rereaderPrev"), next:$("rereaderNext"),
         hits:$("rereaderHits"), locator:$("rereaderLocator"), source:$("rereaderSource"), title:$("rereaderTitle"), body:$("rereaderBody"), scroll:$("rereaderScroll")
       };
@@ -34,16 +34,17 @@
       e.detail.addEventListener("submit", event => { event.preventDefault(); this.run(() => this.saveMetadata(event)); });
       e.detail.addEventListener("click", event => this.run(() => this.handleDetailClick(event)));
       e.back.addEventListener("click", () => this.leaveLocal());
-      e.find.addEventListener("input", () => this.updateHits(state.rereader?.find(e.find.value)));
-      e.prev.addEventListener("click", () => this.updateHits(state.rereader?.step(-1)));
-      e.next.addEventListener("click", () => this.updateHits(state.rereader?.step(1)));
+      e.continue.addEventListener("click", () => this.run(() => this.launchLatest()));
+      e.find.addEventListener("input", () => this.navigateFind(reader => reader.find(e.find.value)));
+      e.prev.addEventListener("click", () => this.navigateFind(reader => reader.step(-1)));
+      e.next.addEventListener("click", () => this.navigateFind(reader => reader.step(1)));
       e.view.addEventListener("keydown", evt => {
         if (!state.rereader) return;
         if (evt.key === "Escape") { evt.preventDefault(); this.leaveLocal(); }
         else if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase()==="f") {
           evt.preventDefault(); e.find.focus(); e.find.select();
         } else if (evt.target===e.find && evt.key==="Enter") {
-          evt.preventDefault(); this.updateHits(state.rereader.step(evt.shiftKey?-1:1));
+          evt.preventDefault(); this.navigateFind(reader => reader.step(evt.shiftKey?-1:1));
         }
       });
     },
@@ -67,7 +68,8 @@
       state.options?.onClose?.();
     },
     invalidate() {
-      ++state.listEpoch; ++state.selectionEpoch; state.more=false;
+      ++state.listEpoch; ++state.selectionEpoch; ++state.localLaunch; state.more=false;
+      this.elements.continue.hidden = true;
       state.before=null; state.article=null;
     },
     async refresh({ keepPages = false } = {}) {
@@ -96,9 +98,31 @@
       state.rows=rows; state.before=before;
       e.stats.textContent=`已收录 ${stats.total} 篇 · 已分析 ${stats.analyzed} 篇 · 待分析 ${stats.pending} 篇`;
       this.drawList(); e.list.scrollTop=scroll;
+      this.loadLatest(epoch);
       const id = rows.some(r=>r.id===preferred)?preferred:rows[0]?.id;
       if(id) await this.select(id);
       else {state.selectedId=null; this.renderEmptyDetail(Boolean(filter.query||filter.category||filter.status));}
+    },
+    loadLatest(epoch = state.listEpoch) {
+      const filter = state.filter;
+      if (!filter || filter.query || filter.category || filter.status) return;
+      const load = ++state.latestLoad;
+      this.run(async () => {
+        const latest = await window.readerApi.getLatestReread();
+        if (load !== state.latestLoad || epoch !== state.listEpoch || !this.isOpen()) return;
+        state.latest = latest;
+        const button = this.elements.continue;
+        button.hidden = !latest;
+        button.querySelector("strong").textContent = latest?.title || "";
+      });
+    },
+    async launchLatest() {
+      const latest = state.latest, launch = ++state.localLaunch;
+      if (!latest) return;
+      const article = await window.readerApi.getLibraryOverview(latest.id);
+      if (launch !== state.localLaunch || !this.isOpen()) return;
+      if (article) await this.openLocal(article, "continue", this.elements.continue);
+      else this.loadLatest();
     },
     drawList() {
       const filtered=Boolean(state.filter?.query||state.filter?.category||state.filter?.status);
@@ -120,6 +144,7 @@
     },
     async select(articleId) {
       const epoch=++state.selectionEpoch, list=state.listEpoch;
+      ++state.localLaunch;
       state.selectedId=articleId; state.article=null;
       this.elements.list.querySelectorAll("[data-knowledge-id]").forEach(row=>{
         const current=Number(row.dataset.knowledgeId)===articleId;
@@ -137,7 +162,7 @@
       if(epoch!==state.selectionEpoch||list!==state.listEpoch) return;
       if(!article){this.renderEmptyDetail(true); return;}
       state.article=article;
-      detail.innerHTML=renderDetail(article,state.categories); detail.scrollTop=0;
+      detail.innerHTML=renderDetail(article,state.categories,this.hasBodyMatch(articleId)); detail.scrollTop=0;
     },
     async saveMetadata(event) {
       const target=event.target, id=Number(target.dataset.articleId);
@@ -158,20 +183,58 @@
         await window.readerApi.retryKnowledgeAnalysis(a.id);
         if(epoch===state.selectionEpoch) { state.options?.setStatus?.("已重新加入分析队列。"); await this.refresh({keepPages:true}); }
       }
-      if(button.dataset.knowledgeAction==="read") {
-        button.disabled=true;
-        try {
-          const text=await window.readerApi.getLibraryText(a.id);
-          if(epoch!==state.selectionEpoch) return;
-          if(!text) { state.options?.setStatus?.("本地没有保存这篇的正文。"); return; }
-          const e=this.elements; state.listScroll=e.list.scrollTop;
-          e.source.textContent=[a.siteTitle||a.siteDomain, "本地存档"].filter(Boolean).join(" / "); e.title.textContent=a.title; e.locator.textContent=a.title;
-          e.local.hidden=false; e.view.classList.add("is-rereading");
-          state.rereader=window.LocalRereader.mount(e.body,text);
-          e.find.value=state.filter?.query||""; e.scroll.scrollTop=0; e.scroll.focus({preventScroll:true});
-          this.updateHits(state.rereader.find(e.find.value));
-        } finally {if(button.isConnected) button.disabled=false;}
+      if (["read","continue","start"].includes(button.dataset.knowledgeAction)) {
+        await this.openLocal(a, button.dataset.knowledgeAction, button);
       }
+    },
+    hasBodyMatch(id) { return Boolean(state.rows.find(row => row.id === id)?.bodyExcerpt); },
+    async openLocal(article, action, opener) {
+      const launch = ++state.localLaunch;
+      opener.disabled = true;
+      try {
+        await state.placeTail;
+        if (launch !== state.localLaunch || !this.isOpen()) return;
+        const saved = await window.readerApi.openSavedReread(article.id);
+        if (launch !== state.localLaunch || !this.isOpen()) return;
+        if (!saved?.text) {
+          state.options?.setStatus?.("本地没有保存这篇的正文。");
+          return;
+        }
+        const e = this.elements;
+        state.listScroll = e.list.scrollTop;
+        state.localReturn = opener;
+        state.localArticleId = article.id;
+        e.source.textContent = [article.siteTitle || article.siteDomain, "本地存档"].filter(Boolean).join(" / ");
+        e.title.textContent = e.locator.textContent = article.title;
+        e.local.hidden = false;
+        e.view.classList.add("is-rereading");
+        const reader = state.rereader = window.LocalRereader.mount(e.body, saved.text);
+        e.find.value = action === "read" ? state.filter?.query || "" : "";
+        e.scroll.scrollTop = 0;
+        e.scroll.focus({preventScroll:true});
+        this.updateHits(reader.find(e.find.value));
+        if (action === "continue") {
+          if (saved.savedOffset) reader.restore(e.scroll, saved.savedOffset);
+          else state.options?.setStatus?.("此处的正文已变更，从开头打开。");
+        }
+        state.placeTracker = window.LocalRereader.trackPlace({
+          scroll: e.scroll,
+          initial: saved.savedOffset,
+          readOffset: () => reader.capture(e.scroll),
+          save: (offset) => window.readerApi.saveRereadPlace(article.id, { revision:saved.revision, offset }),
+          onError: () => {
+            if (launch === state.localLaunch) state.options?.setStatus?.("阅读位置暂时没保存，正文仍可阅读。");
+          }
+        });
+      } finally { if (opener.isConnected) opener.disabled = false; }
+    },
+    navigateFind(action) {
+      if (!state.rereader) return;
+      const result = state.placeTracker ? state.placeTracker.programmatic(() => action(state.rereader)) : action(state.rereader);
+      this.updateHits(result);
+    },
+    flushPlace() {
+      return state.placeTracker?.flush() || state.placeTail;
     },
     updateHits(result) {
       if(!result) return;
@@ -180,10 +243,28 @@
       e.prev.disabled=e.next.disabled=result.count<2;
     },
     leaveLocal(focus = true) {
-      if(!state.rereader) return;
-      const e=this.elements; state.rereader=null; e.body.replaceChildren(); e.local.hidden=true; e.view.classList.remove("is-rereading");
-      e.list.scrollTop=state.listScroll||0;
-      if(focus) e.detail.querySelector('[data-knowledge-action="read"]')?.focus({preventScroll:true});
+      if (!state.rereader) return;
+      const e = this.elements, opener = state.localReturn, id = state.localArticleId;
+      const epoch = ++state.localLaunch;
+      state.placeTail = state.placeTracker?.dispose() || state.placeTail;
+      state.placeTracker = state.rereader = state.localReturn = null;
+      e.body.replaceChildren(); e.local.hidden = true; e.view.classList.remove("is-rereading");
+      e.list.scrollTop = state.listScroll || 0;
+      if (focus) opener?.focus({preventScroll:true});
+      this.run(async () => {
+        await state.placeTail;
+        if (epoch !== state.localLaunch || !this.isOpen()) return;
+        this.loadLatest();
+        if (state.article?.id !== id) return;
+        const overview = await window.readerApi.getLibraryOverview(id);
+        const actions = e.detail.querySelector("[data-reread-actions]");
+        if (epoch !== state.localLaunch || !overview || !actions) return;
+        if (overview.hasRereadPlace === state.article.hasRereadPlace) return;
+        const refocus = actions.contains(document.activeElement);
+        state.article = overview;
+        actions.innerHTML = renderActions(overview, this.hasBodyMatch(id));
+        if (refocus) actions.querySelector("button")?.focus({preventScroll:true});
+      });
     },
     renderEmptyDetail(filtered) {
       const el=this.elements.detail; el.innerHTML='<div class="knowledge-empty"><strong></strong><span></span></div>';
@@ -219,8 +300,22 @@
     `;
   }
 
-  function renderDetail(article, categories) {
-    const canRetry = article.knowledgeStatus === "analysis_failed";
+  function renderActions(article, matched) {
+    let actions = "";
+    if (article.offlineReadable) {
+      if (article.hasRereadPlace && !matched) {
+        actions = '<button data-knowledge-action="continue">继续离线阅读</button><button class="ghost" data-knowledge-action="start">从头读</button>';
+      } else {
+        actions = '<button data-knowledge-action="read">阅读本地全文</button>';
+        if (article.hasRereadPlace) actions += '<button class="ghost" data-knowledge-action="continue">上次位置</button>';
+      }
+    }
+    actions += '<button class="ghost" data-knowledge-action="source">前往原网站 ↗</button>';
+    if (article.knowledgeStatus === "analysis_failed") actions += '<button class="ghost" data-knowledge-action="retry">重新分析</button>';
+    return actions;
+  }
+
+  function renderDetail(article, categories, matched) {
     return `
       <header class="knowledge-detail-head">
         <span class="eyebrow">${escapeHtml(article.siteTitle || article.siteDomain || "阅读记录")}</span>
@@ -230,11 +325,7 @@
           ${article.activeReadingMs>0 ? `<span>${formatDuration(article.activeReadingMs)}</span>` : ""}
           <span>阅读深度 ${Math.round(Number(article.maxScrollDepth || 0) * 100)}%</span>
         </div>
-        <div class="button-row">
-          ${article.offlineReadable ? '<button data-knowledge-action="read">阅读本地全文</button>' : ""}
-          <button class="ghost" data-knowledge-action="source">前往原网站 ↗</button>
-          ${canRetry ? '<button class="ghost" data-knowledge-action="retry">重新分析</button>' : ""}
-        </div>
+        <div class="button-row" data-reread-actions>${renderActions(article, matched)}</div>
       </header>
       ${article.thesis ? `
         <section class="knowledge-summary-card">
