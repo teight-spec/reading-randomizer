@@ -355,6 +355,17 @@ function validateResolveBookmarkPayload(value) {
   return { action };
 }
 
+function validateReviewFeedbackPayload(value) {
+  const payload = objectValue(value, "Review feedback");
+  const cardId = boundedString(payload.cardId, { label: "Card ID", maxLength: 200, required: true });
+  if (!/^(article:[1-9]\d{0,15}|mark:[A-Za-z0-9_-]{1,128})$/.test(cardId)) throw new Error("Card ID is invalid");
+  const outcome = boundedString(payload.outcome, { label: "Review outcome", maxLength: 32, required: true });
+  if (!["remembered", "again"].includes(outcome)) {
+    throw new Error("Unsupported review outcome");
+  }
+  return { cardId, outcome };
+}
+
 module.exports = {
   boundedId,
   boundedString,
@@ -374,6 +385,7 @@ module.exports = {
   validateRereadPlace,
   validateRendererError,
   validateResolveBookmarkPayload,
+  validateReviewFeedbackPayload,
   validateShelfItem,
   validateSitePatch,
   validateSitePayload,

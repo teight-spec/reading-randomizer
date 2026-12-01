@@ -67,6 +67,22 @@
       this.elements.view.classList.add("hidden"); this.elements.reader.classList.remove("hidden"); this.elements.button.classList.remove("active");
       state.options?.onClose?.();
     },
+    async openArticleInRereader(articleId, highlightQuery = "", { onBack, backLabel } = {}) {
+      const targetId = Number(articleId);
+      if (!Number.isSafeInteger(targetId) || targetId <= 0) return false;
+      const opening = this.open();
+      const open = state.opened;
+      await opening;
+      if (open !== state.opened || !this.isOpen()) return false;
+      await this.select(targetId);
+      const article = state.article;
+      if (open !== state.opened || article?.id !== targetId) return false;
+      const query = String(highlightQuery || "").trim().slice(0, 120);
+      const opener = this.elements.detail.querySelector("[data-reread-actions] button") || this.elements.closeButton;
+      return this.openLocal(article, query ? "read" : article.hasRereadPlace ? "continue" : "start", opener, {
+        query, continueIfUnmatched: true, onBack, backLabel
+      });
+    },
     invalidate() {
       ++state.listEpoch; ++state.selectionEpoch; ++state.localLaunch; state.more=false;
       this.elements.continue.hidden = true;
@@ -188,7 +204,7 @@
       }
     },
     hasBodyMatch(id) { return Boolean(state.rows.find(row => row.id === id)?.bodyExcerpt); },
-    async openLocal(article, action, opener) {
+    async openLocal(article, action, opener, { query, continueIfUnmatched = false, onBack, backLabel = "← 知识库" } = {}) {
       const launch = ++state.localLaunch;
       opener.disabled = true;
       try {
@@ -203,17 +219,20 @@
         const e = this.elements;
         state.listScroll = e.list.scrollTop;
         state.localReturn = opener;
+        state.localOnBack = onBack;
+        e.back.textContent = backLabel;
         state.localArticleId = article.id;
         e.source.textContent = [article.siteTitle || article.siteDomain, "本地存档"].filter(Boolean).join(" / ");
         e.title.textContent = e.locator.textContent = article.title;
         e.local.hidden = false;
         e.view.classList.add("is-rereading");
         const reader = state.rereader = window.LocalRereader.mount(e.body, saved.text);
-        e.find.value = action === "read" ? state.filter?.query || "" : "";
+        e.find.value = action === "read" ? (query ?? state.filter?.query ?? "") : "";
         e.scroll.scrollTop = 0;
         e.scroll.focus({preventScroll:true});
-        this.updateHits(reader.find(e.find.value));
-        if (action === "continue") {
+        const hits = reader.find(e.find.value);
+        this.updateHits(hits);
+        if (action === "continue" || (continueIfUnmatched && !hits.count && saved.savedOffset)) {
           if (saved.savedOffset) reader.restore(e.scroll, saved.savedOffset);
           else state.options?.setStatus?.("此处的正文已变更，从开头打开。");
         }
@@ -226,6 +245,7 @@
             if (launch === state.localLaunch) state.options?.setStatus?.("阅读位置暂时没保存，正文仍可阅读。");
           }
         });
+        return true;
       } finally { if (opener.isConnected) opener.disabled = false; }
     },
     navigateFind(action) {
@@ -244,12 +264,17 @@
     },
     leaveLocal(focus = true) {
       if (!state.rereader) return;
-      const e = this.elements, opener = state.localReturn, id = state.localArticleId;
+      const e = this.elements, opener = state.localReturn, id = state.localArticleId, onBack = state.localOnBack;
       const epoch = ++state.localLaunch;
       state.placeTail = state.placeTracker?.dispose() || state.placeTail;
-      state.placeTracker = state.rereader = state.localReturn = null;
+      state.placeTracker = state.rereader = state.localReturn = state.localOnBack = null;
       e.body.replaceChildren(); e.local.hidden = true; e.view.classList.remove("is-rereading");
       e.list.scrollTop = state.listScroll || 0;
+      if (focus && onBack) {
+        this.close();
+        this.run(onBack);
+        return;
+      }
       if (focus) opener?.focus({preventScroll:true});
       this.run(async () => {
         await state.placeTail;

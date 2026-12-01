@@ -900,6 +900,81 @@ class KnowledgeDatabase {
     };
   }
 
+  getInsightsDataset() {
+    if (!this.isOpen()) {
+      return { articles: [], sessions: [] };
+    }
+    const articles = this.db.prepare(`
+      SELECT
+        a.id,
+        a.canonical_url AS canonicalUrl,
+        a.original_url AS originalUrl,
+        a.site_id AS siteId,
+        a.site_title AS siteTitle,
+        a.site_domain AS siteDomain,
+        a.title,
+        a.excerpt,
+        substr(COALESCE(a.content_text, ''), 1, 480) AS contentSnippet,
+        length(COALESCE(a.content_text, '')) AS contentLength,
+        a.language,
+        a.active_reading_ms AS activeReadingMs,
+        a.completed_at AS completedAt,
+        a.knowledge_status AS knowledgeStatus,
+        ${HAS_TEXT} AS hasText,
+        s.thesis,
+        s.key_points_json AS keyPointsJson,
+        s.why_it_matters AS whyItMatters,
+        c.slug AS categorySlug,
+        c.name AS categoryName
+      FROM articles a
+      LEFT JOIN summaries s ON s.article_id = a.id
+      LEFT JOIN article_categories ac ON ac.article_id = a.id AND ac.is_primary = 1
+      LEFT JOIN categories c ON c.id = ac.category_id
+      ORDER BY a.completed_at DESC, a.id DESC
+    `).all().map((row) => ({
+      id: Number(row.id),
+      canonicalUrl: row.canonicalUrl,
+      originalUrl: row.originalUrl,
+      siteId: row.siteId || "",
+      siteTitle: row.siteTitle || "",
+      siteDomain: row.siteDomain || "",
+      title: row.title || "",
+      excerpt: row.excerpt || "",
+      contentSnippet: row.contentSnippet || "",
+      contentLength: Number(row.contentLength || 0),
+      language: row.language || null,
+      activeReadingMs: Number(row.activeReadingMs || 0),
+      completedAt: row.completedAt || null,
+      knowledgeStatus: row.knowledgeStatus || "pending_analysis",
+      offlineReadable: Boolean(row.hasText),
+      thesis: row.thesis || null,
+      keyPoints: parseJsonArray(row.keyPointsJson),
+      whyItMatters: row.whyItMatters || null,
+      categorySlug: row.categorySlug || null,
+      categoryName: row.categoryName || null
+    }));
+
+    const sessions = this.db.prepare(`
+      SELECT
+        article_url AS articleUrl,
+        started_at AS startedAt,
+        last_seen_at AS lastSeenAt,
+        active_ms AS activeMs,
+        completed_at AS completedAt
+      FROM reading_sessions
+      ORDER BY last_seen_at DESC
+      LIMIT 2000
+    `).all().map((row) => ({
+      articleUrl: row.articleUrl || "",
+      startedAt: row.startedAt || null,
+      lastSeenAt: row.lastSeenAt || null,
+      activeMs: Number(row.activeMs || 0),
+      completedAt: row.completedAt || null
+    }));
+
+    return { articles, sessions };
+  }
+
   ensureTag(name) {
     const normalized = truncate(cleanText(name), 80);
     if (!normalized) return null;

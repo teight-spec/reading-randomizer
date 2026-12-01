@@ -95,6 +95,24 @@ module.exports = function ({test, fs, path, assert, os}) {
     assert.ok($("[data-overview-retry]")); api.getLibraryOverview=overview;$("[data-overview-retry]").click();
     await settle(()=>$("#knowledgeMetadataForm")?.dataset.articleId==="133"); assert.deepEqual(call.save,[]);assert.deepEqual(call.open,[]);
   }));
+  test("recall uses the same local reader and can persist a new position after a highlight",()=>fixture(async({db,ui,$,w,call})=>{
+    const snapshot=db.openSavedReread(1);
+    db.saveRereadPlace(1,{revision:snapshot.revision,offset:556});
+    assert.equal(await ui.openArticleInRereader(1,term),true);
+    assert.equal($("#rereaderHits").textContent,"1 / 2");
+    await ui.flushPlace(); assert.equal(db.openSavedReread(1).savedOffset,556);
+    const scroll=$("#rereaderScroll");
+    scroll.scrollTop=200;
+    const p=$("#rereaderBody p:nth-child(3)");
+    Object.defineProperty(p,"getBoundingClientRect",{value:()=>({top:10,bottom:90})});
+    const all=Array.from($("#rereaderBody").querySelectorAll("p"));
+    all.slice(0,2).forEach(node=>{Object.defineProperty(node,"getBoundingClientRect",{value:()=>({top:-99,bottom:0})});});
+    all.slice(3).forEach(node=>{Object.defineProperty(node,"getBoundingClientRect",{value:()=>({top:100,bottom:200})});});
+    await ui.flushPlace();
+    assert.notEqual(db.openSavedReread(1).savedOffset,556);
+    $("#closeRereader").click(); assert.ok($("#knowledgeRereader").hidden);
+    assert.deepEqual(call.open,[]);
+  }));
   test("metadata-only results start at the top without fabricated matches, unavailable and empty searches remain usable",()=>fixture(async({ui,$})=>{
     $("#knowledgeSearchInput").value="Writer 2";await ui.refresh();await ui.select(20);
     assert.equal($(".knowledge-match"),null);$('[data-knowledge-action="read"]').click();
