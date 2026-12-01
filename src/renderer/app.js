@@ -446,7 +446,9 @@ async function boot() {
     slot: document.getElementById("articleFindSlot"),
     toggle: document.getElementById("articleFindToggle"),
     scroll: elements.readerModeView,
-    active: () => isReaderVisible() && !state.busy,
+    // Searching mounted text is local. Navigation may still be waiting on the
+    // origin after the reader has already painted and accepted scrolling.
+    active: isReaderVisible,
     capture: () => window.ReadingAnchor?.captureFromDom?.(elements.readerModeView, elements.readerArticle),
     restore: anchor => restoreReadingPosition({ anchor }, { indicate: false }),
     onStart: anchor => {

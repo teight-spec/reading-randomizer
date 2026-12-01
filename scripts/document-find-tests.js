@@ -73,6 +73,54 @@ module.exports = function ({ test, fs, path, assert }) {
     } finally { w.close(); }
   });
 
+  test("Today lets the first Command-F search the rendered body while the origin inspection is pending", async () => {
+    const dir = path.join(__dirname, "../src/renderer");
+    const dom = new JSDOM(await fs.readFile(path.join(dir, "index.html"), "utf8"),
+      { runScripts: "outside-only", pretendToBeVisual: true, url: "https://reader.invalid/" });
+    const w = dom.window, d = w.document, $ = id => d.getElementById(id);
+    let inspectStarted = false, releaseInspection;
+    const inspection = new Promise(resolve => { releaseInspection = resolve; });
+    const article = { title: "独立于原文检查", url: "https://fixture.invalid/day" };
+    const site = { id: "site", title: "fixture", url: "https://fixture.invalid/", domain: "fixture.invalid" };
+    w.readerApi = {
+      getSiteTree: async () => [], listBypassSources: async () => [],
+      getReaderPreferences: async () => ({}),
+      openReadingLoop: async () => ({ mode: "resume", site, article,
+        readerArticle: { ...article, textContent: "早潮和晚潮。", content: "<p>早潮和晚潮。</p>" } }),
+      inspectArticle: () => { inspectStarted = true; return inspection; }
+    };
+    function shortcut() {
+      return d.activeElement.dispatchEvent(new w.KeyboardEvent("keydown", {
+        key: "f", code: "KeyF", metaKey: true, bubbles: true, cancelable: true
+      }));
+    }
+    try {
+      for (const name of ["readingAnchor", "documentFind", "nextReadingSession", "app"]) {
+        w.eval(await fs.readFile(path.join(dir, name + ".js"), "utf8"));
+      }
+      for (let n = 0; !inspectStarted && n < 40; n++) await new Promise(resolve => setImmediate(resolve));
+      assert.equal(inspectStarted, true, $("status").textContent);
+      assert.equal(d.querySelector(".document-prose").textContent, "早潮和晚潮。");
+      assert.equal($("nextButton").disabled, true, "next is still gated against duplicate requests");
+      $("readerModeView").focus();
+      assert.equal(shortcut(), false, "the first shortcut is consumed; no retry is needed");
+      assert.equal(d.activeElement, $("articleFind"));
+      assert.equal($("articleFindSlot").hidden, false);
+      releaseInspection({ outcome: "no_paywall", paywalled: false });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal($("nextButton").disabled, false);
+      assert.equal(d.activeElement, $("articleFind"), "a late probe cannot steal the reader’s focus");
+      $("articleDone").click();
+      assert.equal(d.activeElement, $("readerModeView"));
+      $("readerModeView").classList.add("hidden");
+      assert.equal(shortcut(), true, "a hidden daily reader must not consume global find");
+      assert.equal($("articleFindSlot").hidden, true);
+    } finally {
+      releaseInspection({ outcome: "no_paywall" });
+      w.close();
+    }
+  });
+
   test("live progress flushes the pre-lookup anchor and excludes lookup depth and dwell", async () => {
     const dom = new JSDOM("<article></article>", { runScripts:"outside-only",pretendToBeVisual:true });
     const w = dom.window, scroll = w.document.querySelector("article"), writes = [];
