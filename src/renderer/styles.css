@@ -831,28 +831,6 @@ pre {
   scroll-behavior: smooth;
 }
 
-.reader-controls {
-  position: fixed;
-  top: 68px;
-  left: calc(306px + (100vw - 306px) / 2);
-  z-index: 10;
-  display: flex;
-  gap: 7px;
-  transform: translateX(-50%);
-  padding: 7px;
-  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
-  border-radius: 999px;
-  box-shadow: 0 12px 28px rgba(32, 74, 68, 0.12);
-  background: var(--surface-glass);
-  backdrop-filter: blur(20px);
-}
-
-.reader-controls button {
-  height: 28px;
-  border-radius: 999px;
-  font-size: 12px;
-}
-
 .reading-progress {
   display: inline-flex;
   align-items: center;

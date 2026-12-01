@@ -137,10 +137,6 @@ const elements = {
   quickTranslateResult: document.querySelector("#quickTranslateResult"),
   pinTranslateButton: document.querySelector("#pinTranslateButton"),
   closeQuickTranslateButton: document.querySelector("#closeQuickTranslateButton"),
-  fontMinusButton: document.querySelector("#fontMinusButton"),
-  fontPlusButton: document.querySelector("#fontPlusButton"),
-  widthMinusButton: document.querySelector("#widthMinusButton"),
-  widthPlusButton: document.querySelector("#widthPlusButton"),
   readingProgress: document.querySelector("#readingProgress"),
   readingProgressBar: document.querySelector("#readingProgressBar"),
   issueNumber: document.querySelector("#issueNumber"),
@@ -416,6 +412,8 @@ const TranslationService = {
   }
 };
 
+let mainFind;
+
 window.readerRuntimeReporter?.install?.(getRuntimeContext);
 boot().catch((error) => {
   reportRuntimeError("boot_failed", error);
@@ -444,8 +442,23 @@ async function boot() {
     },
     onError: (error) => reportRuntimeError("reading_progress_failed", error)
   });
+  mainFind = window.DocumentFind?.configure({
+    slot: document.getElementById("articleFindSlot"),
+    toggle: document.getElementById("articleFindToggle"),
+    scroll: elements.readerModeView,
+    active: () => isReaderVisible() && !state.busy,
+    capture: () => window.ReadingAnchor?.captureFromDom?.(elements.readerModeView, elements.readerArticle),
+    restore: anchor => restoreReadingPosition({ anchor }, { indicate: false }),
+    onStart: anchor => {
+      clearTimeout(state.selectionTimer);
+      if (!state.translatePinned) closeQuickTranslate({ explicit: false });
+      window.ReaderProgressTracker?.pauseForLookup(anchor);
+    },
+    onStop: keep => window.ReaderProgressTracker?.resumeAfterLookup(keep)
+  });
   window.KnowledgeUI?.configure({
     onOpen: () => {
+      mainFind?.close({ focus: false });
       if (!state.undoReadLater) setStatus("就绪");
       setZenMode(false);
       window.VoiceReader?.stop?.({ silent: true });
@@ -559,6 +572,7 @@ function handleDocumentClick(event) {
   if (button === elements.todayButton) runAction("reading:today", returnToToday);
   if (button === elements.libraryButton) runAction("library:open", openLibraryView);
   if (button === elements.closeLibraryButton) showReader();
+  if (button.id === "readerLayoutButton") openDrawer("sources", button);
   if (button === elements.libraryManageButton) openDrawer("sources", button);
   if (button === elements.knowledgeButton) runAction("knowledge:toggle", toggleKnowledgeView);
   if (button === elements.shelfButton) runAction("shelf:open", openShelfView);
@@ -602,10 +616,6 @@ function handleDocumentClick(event) {
   if (button === elements.importChromeButton) runAction("sites:importChrome", importChromeSites);
   if (button === elements.clearCacheButton) runAction("maintenance:clearCache", clearBrowserCache);
   if (button === elements.clearGroqApiKeyButton) runAction("knowledge:clearApiKey", clearGroqApiKey);
-  if (button === elements.fontMinusButton) adjustReaderFont(-1);
-  if (button === elements.fontPlusButton) adjustReaderFont(1);
-  if (button === elements.widthMinusButton) adjustReaderWidth(-80);
-  if (button === elements.widthPlusButton) adjustReaderWidth(80);
   if (button.dataset.readerStep) {
     if (button.dataset.readerStep === "font-minus") adjustReaderFont(-1);
     if (button.dataset.readerStep === "font-plus") adjustReaderFont(1);
@@ -664,6 +674,7 @@ function isReaderVisible() {
 }
 
 function handleReadingShortcut(event) {
+  if (event.defaultPrevented) return;
   if (elements.drawer?.open || window.LocalIntake?.isOpen?.() || window.LibraryBackup?.isOpen?.() ||
       window.QueueCapture?.isOpen?.() || window.QuoteCardStudio?.isOpen?.()) return;
   if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && !event.isComposing &&
@@ -672,7 +683,7 @@ function handleReadingShortcut(event) {
     window.QueueCapture?.open(document.activeElement);
     return;
   }
-  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || mainFind?.isOpen()) return;
   if (event.key === "Escape" && state.zenMode && !window.QuoteCardStudio?.isOpen?.()) {
     event.preventDefault();
     setZenMode(false);
@@ -733,6 +744,7 @@ function handleSelectionChange() {
 }
 
 function maybeScheduleCapturedSelection() {
+  if (mainFind?.isOpen()) return;
   const snapshot = SelectionService.getSnapshot();
   if (!snapshot) return;
   if (state.ignoreSelectionUntilEmpty && snapshot.key === state.ignoredSelectionKey) return;
@@ -785,6 +797,7 @@ async function loadNextReading() {
 }
 
 async function requestNextReading({ pendingStatus, fetchReading, action = "next" }) {
+  mainFind?.close({ focus: false });
   const generation = nextReadingSession.begin();
   const hasCurrent = Boolean(state.currentArticle);
   const savedScrollTop = elements.readerModeView?.scrollTop || 0;
@@ -984,6 +997,7 @@ async function toggleKnowledgeView() {
 }
 
 function prepareKnowledgeView() {
+  mainFind?.close({ focus: false });
   cancelShelfOpen();
   forceCloseQuickTranslate();
   closeDrawer();
@@ -1126,17 +1140,21 @@ function renderReaderArticle(article, resume = null) {
   state.currentArticleMinutes = readingMinutes;
   updateRemainingReadingTime(0, false);
   resetReaderScroll();
+  elements.readerArticle.classList.add("editorial-paper");
   elements.readerArticle.innerHTML = `
     <div class="article-eyebrow">${state.queuedReading ? "稍后读" : "今日精选"} · ${escapeHtml(hostname)}</div>
-    <h1>${escapeHtml(article.title)}</h1>
+    <h1 class="editorial-title">${escapeHtml(article.title)}</h1>
     <div class="reader-meta">
       ${article.byline ? `<span>${escapeHtml(article.byline)}</span>` : ""}
       ${article.publishedAt ? `<span>${new Date(article.publishedAt).toLocaleDateString("zh-CN")}</span>` : ""}
       <span>${readingMinutes} 分钟</span>
     </div>
-    ${article.content}
+    <div class="document-prose">${article.content}</div>
     ${state.queuedReading ? '<footer class="queued-reader-end"><button class="ghost" data-shelf-return="true" type="button">返回稍后读</button></footer>' : ""}
   `;
+  const prose = elements.readerArticle.querySelector(".document-prose");
+  hideRepeatedHeading(prose, article.title);
+  mainFind?.setBody(prose);
   decorateReaderLinks();
   window.ReadingMarks?.paintMarks?.(elements.readerArticle, state.currentMarks || []);
   applyReaderSettings();
@@ -1152,6 +1170,17 @@ function renderReaderArticle(article, resume = null) {
       });
     });
   });
+}
+
+function hideRepeatedHeading(prose, title) {
+  const heading = prose?.querySelector("h1,h2");
+  if (!heading || heading.querySelector("a,img")) return;
+  const tidy = value => String(value || "").replace(/\s+/g, " ").trim();
+  if (!tidy(title) || tidy(title) !== tidy(heading.textContent)) return;
+  const before = document.createRange();
+  before.setStart(prose, 0);
+  before.setEndBefore(heading);
+  if (!before.toString().trim()) heading.hidden = true;
 }
 
 function decorateReaderLinks() {
@@ -1234,6 +1263,7 @@ function isLibraryOpen() {
 
 async function openLibraryView() {
   if (isLibraryOpen()) return;
+  mainFind?.close({ focus: false });
   cancelShelfOpen();
   window.VoiceReader?.stop?.({ silent: true });
   setZenMode(false);
@@ -1317,6 +1347,7 @@ function scheduleSelectionTranslation() {
 }
 
 async function handleSelectionTranslation() {
+  if (mainFind?.isOpen()) return;
   const snapshot = SelectionService.getSnapshot();
   if (!snapshot || snapshot.text.length < 2) {
     logTranslationEvent("empty_selection", {
@@ -1989,6 +2020,8 @@ function formatReadingDuration(milliseconds = 0) {
 }
 
 function resetReaderScroll() {
+  mainFind?.setBody(null);
+  elements.readerArticle.classList.remove("editorial-paper");
   if (!elements.readerModeView) return;
   if (window.ReaderProgressTracker?.resetScroll) {
     window.ReaderProgressTracker.resetScroll();
@@ -2112,6 +2145,7 @@ function rememberRecentArticle() {
 
 async function openShelfView() {
   if (isShelfOpen()) return;
+  mainFind?.close({ focus: false });
   cancelShelfOpen();
   nextReadingSession.begin();
   setBusy(false);
@@ -2374,7 +2408,7 @@ function formatShelfTime(value, now = Date.now()) {
   return window.ReadingAnchor.formatShelfTime(value, now);
 }
 
-function restoreReadingPosition(resume) {
+function restoreReadingPosition(resume, { indicate = true } = {}) {
   const anchor = resume?.anchor;
   if (!anchor || !window.ReadingAnchor?.resolveRestoreTarget) return;
   const paragraphs = [...elements.readerArticle.querySelectorAll("p")].map((element) => ({
@@ -2396,7 +2430,7 @@ function restoreReadingPosition(resume) {
   } else {
     elements.readerModeView.scrollTop = target.scrollTop;
   }
-  if (target.mode === "paragraph" && Number.isInteger(target.paragraphIndex)) {
+  if (indicate && target.mode === "paragraph" && Number.isInteger(target.paragraphIndex)) {
     const paragraph = elements.readerArticle.querySelectorAll("p")[target.paragraphIndex];
     paragraph?.classList.add("reading-anchor-highlight");
     window.setTimeout(() => paragraph?.classList.remove("reading-anchor-highlight"), 1600);
@@ -2411,6 +2445,7 @@ function showResumePrompt(offer) {
   }
   elements.resumePromptText.textContent = `上次读到《${offer.articleTitle}》的 ${offer.progressPercent}%`;
   elements.resumePrompt.classList.remove("hidden");
+  mainFind?.setBody(null);
   elements.readerArticle.innerHTML = "";
   showReader();
   armResumeTimer();
@@ -2447,6 +2482,7 @@ async function dismissResumeAndReadNew() {
 }
 
 function showOnboarding(onboarding, mode) {
+  mainFind?.close({ focus: false });
   window.VoiceReader?.stop?.({ silent: true });
   setZenMode(false);
   state.onboarding = onboarding;
@@ -2606,7 +2642,6 @@ function configureReadingLoopView() {
     elements: {
       scrollElement: elements.readerModeView,
       article: elements.readerArticle,
-      controls: document.querySelector(".reader-controls"),
       invite: document.querySelector("#readingInvite"),
       inviteTitle: document.querySelector("#readingInviteTitle"),
       inviteReason: document.querySelector("#readingInviteReason"),
@@ -2623,6 +2658,8 @@ function configureReadingLoopView() {
       saveAndNextButton: elements.saveAndNextButton,
       nextActions: document.querySelector(".reader-next-actions")
     },
+    canRevealEnd: () => isReaderVisible() && !window.ReaderProgressTracker?.isLookingUp(),
+    canInspectEnd: explicit => isReaderVisible() && window.ReaderProgressTracker?.canCountScroll(explicit) !== false,
     onAcceptInvite: () => runAction("reading:acceptInvite", acceptReadingInvite),
     onCross: () => runAction("reading:cross", crossReadingLoop),
     onResolveBookmark: (payload) => runAction("reading:resolveBookmark", () => resolveReadingBookmark(payload)),
@@ -3041,6 +3078,7 @@ function updateSidebarInsights(insights) {
 }
 
 async function openInsightsView() {
+  mainFind?.close({ focus: false });
   cancelShelfOpen();
   if (isInsightsOpen()) {
     await refreshInsights();

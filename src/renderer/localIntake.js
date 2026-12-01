@@ -1,6 +1,6 @@
 (() => {
   const LIMIT = 200_000;
-  let ui, options = {}, pending = false, saved, draft;
+  let ui, find, localReader, options = {}, pending = false, saved, draft;
   const el = name => document.getElementById(name);
 
   function setError(message, input) {
@@ -10,6 +10,7 @@
   }
 
   function showSection(name) {
+    if (name !== "preview") { find.setBody(null); localReader = null; }
     for (const section of ui.sections) section.hidden = section.dataset.intakeSection !== name;
     ui.dialog.setAttribute("aria-labelledby", `localIntakeHeading-${name}`);
     ui.dialog.querySelector(`[data-intake-section="${name}"] h2`).focus({ preventScroll: true });
@@ -36,10 +37,12 @@
     ui.saved.hidden = true;
     ui.notice.textContent = "";
     ui.privacyNote.hidden = sample;
-    window.LocalRereader.mount(ui.prose, text);
+    find.setBody(null);
+    localReader = window.LocalRereader.mount(ui.prose, text);
     show();
     showSection("preview");
     ui.scroll.scrollTop = 0;
+    find.setBody(ui.prose);
   }
 
   function sample() {
@@ -109,8 +112,22 @@
         saved: el("localIntakeSaved"), close: el("localIntakeClose")
       };
       ui.sections = [...ui.dialog.querySelectorAll("[data-intake-section]")];
+      find = window.DocumentFind.configure({
+        slot: el("intakeFindSlot"), toggle: el("intakeFindToggle"), scroll: ui.scroll, plainText: true,
+        active: () => ui.dialog.open && !ui.section.hidden,
+        capture: () => localReader?.capture(ui.scroll),
+        restore: offset => localReader?.restore(ui.scroll, offset || 0)
+      });
       ui.dialog.addEventListener("cancel", (event) => { if (pending) event.preventDefault(); });
-      ui.dialog.addEventListener("close", () => { ui.prose.replaceChildren(); draft = saved = null; });
+      ui.dialog.addEventListener("close", () => {
+        // A native close event may arrive after a quick reopen; it belongs to
+        // the previous sample/draft, not to the newly shown composer.
+        if (ui.dialog.open) return;
+        find.setBody(null);
+        localReader = null;
+        ui.prose.replaceChildren();
+        draft = saved = null;
+      });
       ui.close.addEventListener("click", () => ui.dialog.close());
       ui.compose.addEventListener("submit", (event) => { event.preventDefault(); preview(); });
       ui.edit.addEventListener("click", showForm);

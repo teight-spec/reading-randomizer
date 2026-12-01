@@ -2,6 +2,7 @@ const { JSDOM } = require("jsdom");
 const { KnowledgeDatabase } = require("../src/main/services/knowledgeDatabase");
 const { seed, term, timestamp, ending, archiveBody } = require("../tests/fixtures/rereading");
 const local = require("../src/renderer/localRereader");
+const find = require("../src/renderer/documentFind");
 module.exports = function ({test, fs, path, assert, os}) {
   async function fixture(run) {
     const dir=await fs.mkdtemp(path.join(os.tmpdir(),"suiyue-reread-ui-"));
@@ -20,7 +21,7 @@ module.exports = function ({test, fs, path, assert, os}) {
       updateKnowledgeArticle:async(id,p)=>{calls.save.push(id);return db.updateMetadata(id,p,{includeBody:false});}
     };
     try {
-      for(const name of ["knowledgeCopy","localRereader","knowledgeUi"]) w.eval(await fs.readFile(path.join(__dirname,`../src/renderer/${name}.js`),"utf8"));
+      for(const name of ["knowledgeCopy","localRereader","documentFind","knowledgeUi"]) w.eval(await fs.readFile(path.join(__dirname,`../src/renderer/${name}.js`),"utf8"));
       w.KnowledgeUI.configure({setStatus:msg=>statuses.push(msg)}); await w.KnowledgeUI.open();
       await run({db,w,$,ui:w.KnowledgeUI,call:calls,api,statuses});
     } finally {w.close(); db.close(); await fs.rm(dir,{recursive:true,force:true});}
@@ -31,15 +32,22 @@ module.exports = function ({test, fs, path, assert, os}) {
   }
   test("reader preserves all archived characters, including newlines, emoji and literal markup",()=>fixture(async({w,$})=>{
     const text="🌊".repeat(601)+"alpha\n\n<strong>标签</strong>\n 渔船ECHO FIN。", node=$("#rereaderBody");
-    const reader=local.mount(node,text);
+    local.mount(node,text);
     assert.equal(node.textContent,text); assert.equal(node.querySelector("strong"),null);
-    const hits=reader.find("🎏"); assert.equal(hits.count,0);
-    assert.equal(reader.find("ECHO fin").count,1);
-    assert.equal(node.querySelector("mark").textContent,"ECHO FIN");
+    const index=find.buildIndex(node);
+    assert.equal(find.matchIndex(index,"🎏").offsets.length,0);
+    const found = find.matchIndex(index,"ECHO fin");
+    assert.equal(found.offsets.length,1);
+    assert.equal(find.asRange(index,found.offsets[0],found.query.length).toString(),"ECHO FIN");
     for(const span of local.passages(text)) assert.ok(!/[\uD800-\uDBFF]$/.test(text.slice(span.start,span.end)));
     assert.equal(node.textContent,text);
-    const boundary="X".repeat(759)+"aaa"+"X".repeat(40);const r=local.mount(node,boundary);
-    assert.equal(r.find("aaa").count,1); assert.equal(Array.from(node.querySelectorAll("mark")).map(m=>m.textContent).join(""),"aaa");
+    const boundary="X".repeat(759)+"aaa"+"X".repeat(40); local.mount(node,boundary);
+    // Do not insert a space inside an otherwise exact phrase split for layout.
+    assert.equal(node.textContent,boundary);
+    const across = find.buildIndex(node, {plainText:true});
+    const cut = find.matchIndex(across,"aaa");
+    assert.equal(cut.offsets.length,1);
+    assert.equal(find.asRange(across,cut.offsets[0],cut.query.length).toString(),"aaa");
   }));
   test("open library, go beyond row 100, reread a late phrase offline and return to the same context",()=>fixture(async({w,$,ui,call})=>{
     const list=$("#knowledgeList");
@@ -51,7 +59,8 @@ module.exports = function ({test, fs, path, assert, os}) {
     assert.equal($("#rereaderBody").textContent,archiveBody);
     assert.equal($("#rereaderBody").querySelector("样本"),null);
     assert.equal($("#rereaderBody").textContent.endsWith(ending),true);
-    $("#rereaderFind").value=term; $("#rereaderFind").dispatchEvent(new w.Event("input"));
+    $("#rereaderFindToggle").click(); $("#rereaderFind").value=term; $("#rereaderFind").dispatchEvent(new w.Event("input"));
+    await settle(()=>$("#rereaderHits").textContent==="1 / 2");
     assert.equal($("#rereaderHits").textContent,"1 / 2");
     $("#rereaderNext").click(); assert.equal($("#rereaderHits").textContent,"2 / 2");
     $("#closeRereader").click();
@@ -64,7 +73,10 @@ module.exports = function ({test, fs, path, assert, os}) {
     assert.ok($(".knowledge-match").textContent.includes(term));
     $('[data-knowledge-action="read"]').click(); await settle(()=>!$("#knowledgeRereader").hidden);
     assert.equal($("#rereaderHits").textContent,"1 / 2");
-    $("#rereaderScroll").dispatchEvent(new w.KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    $("#rereaderScroll").dispatchEvent(new w.KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));
+    assert.equal($("#rereaderFindSlot").hidden,true);
+    assert.equal($("#knowledgeRereader").hidden,false);
+    $("#rereaderScroll").dispatchEvent(new w.KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));
     assert.equal($("#knowledgeSearchInput").value,term);
     assert.equal(list.querySelectorAll("[data-knowledge-id]").length,1);
   }));
@@ -101,6 +113,7 @@ module.exports = function ({test, fs, path, assert, os}) {
     assert.equal(await ui.openArticleInRereader(1,term),true);
     assert.equal($("#rereaderHits").textContent,"1 / 2");
     await ui.flushPlace(); assert.equal(db.openSavedReread(1).savedOffset,556);
+    $("#rereaderKeep").click();
     const scroll=$("#rereaderScroll");
     scroll.scrollTop=200;
     const p=$("#rereaderBody p:nth-child(3)");
@@ -117,7 +130,7 @@ module.exports = function ({test, fs, path, assert, os}) {
     $("#knowledgeSearchInput").value="Writer 2";await ui.refresh();await ui.select(20);
     assert.equal($(".knowledge-match"),null);$('[data-knowledge-action="read"]').click();
     await settle(()=>!$("#knowledgeRereader").hidden);
-    assert.equal($("#rereaderHits").textContent,"无匹配"); assert.equal($("#rereaderNext").disabled,true);
+    assert.equal($("#rereaderFindSlot").hidden,true); assert.equal($("#rereaderHits").textContent,"");
     $("#closeRereader").click();$("#knowledgeSearchInput").value="不存在的词";await ui.refresh();
     assert.equal($(".knowledge-row"),null);assert.ok($("#knowledgeDetail").textContent.includes("筛选"));
     $("#knowledgeSearchInput").value="";await ui.refresh();assert.ok($(".knowledge-row"));

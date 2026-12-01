@@ -53,7 +53,7 @@ module.exports = function ({test, fs, path, os, assert}) {
     const seen=[];
     let attempts=0;
     try {
-      for (const script of ["starterEssay","localRereader","localIntake"])
+      for (const script of ["starterEssay","localRereader","documentFind","localIntake"])
         w.eval(await fs.readFile(path.join(__dirname,`../src/renderer/${script}.js`),"utf8"));
       w.LocalIntake.configure({
         save:async payload=>{ seen.push(payload); if(++attempts===1) throw new Error("Temporary I/O"); return {id:42,created:true}; },
@@ -72,6 +72,8 @@ module.exports = function ({test, fs, path, os, assert}) {
       $("#localIntakeForm").dispatchEvent(new w.Event("submit",{cancelable:true}));
       assert.equal($("#localIntakeProse").textContent,body);
       assert.equal($("#localIntakeProse").querySelector("题名"),null);
+      dialog.dispatchEvent(new w.Event("close")); // delayed event from previous run
+      assert.equal($("#localIntakeProse").textContent,body);
       assert.equal(seen.length,0);
       $("#localIntakeKeep").click(); await new Promise(r=>setTimeout(r,10));
       assert.match($("#localIntakeNotice").textContent,/可以重试/);

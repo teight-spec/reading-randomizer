@@ -64,13 +64,15 @@ app.once("browser-window-created", (_event, win) => {
       stage = "revisit a saved quote offline";
       await click('[data-recall-action="reread"]');
       await until("document.querySelector('#rereaderHits').textContent==='1 / 2'");
-      assert.equal(await js("document.querySelector('#rereaderBody mark').textContent"), term);
+      assert.equal(await js("[...(CSS.highlights.get('suiyue-find-current') || [])][0]?.toString()"), term);
       assert.equal(await js("document.querySelector('#closeRereader').textContent"), "← 返回重温");
       assert.ok(await js("document.querySelector('#rereaderScroll').scrollTop") > 1000);
       await click("#rereaderNext");
       await until("document.querySelector('#rereaderHits').textContent==='2 / 2'");
       assert.equal(await js("window.readerApi.openSavedReread(1).then(r=>r.savedOffset)"),556);
-      await js("document.querySelector('#rereaderScroll').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));");
+      await js("document.querySelector('#rereaderScroll').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));");
+      await until("document.querySelector('#rereaderFindSlot').hidden && !document.querySelector('#knowledgeRereader').hidden");
+      await js("document.querySelector('#rereaderScroll').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));");
       await until("!document.querySelector('#insightsView').classList.contains('hidden') && document.activeElement.dataset.recallAction==='reread'");
       stage = "feedback updates the local review queue once";
       await js(`(()=>{const b=document.querySelector('[data-recall-action="remembered"]');b.click();b.click();})()`);

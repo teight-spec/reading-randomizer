@@ -12,10 +12,17 @@
         view:$("knowledgeView"), reader:$("readerModeView"), button:$("knowledgeButton"), closeButton:$("closeKnowledgeButton"),
         search:$("knowledgeSearchInput"), category:$("knowledgeCategoryFilter"), status:$("knowledgeStatusFilter"),
         stats:$("knowledgeStats"), continue:$("knowledgeContinue"), list:$("knowledgeList"), detail:$("knowledgeDetail"), local:$("knowledgeRereader"),
-        back:$("closeRereader"), find:$("rereaderFind"), prev:$("rereaderPrev"), next:$("rereaderNext"),
-        hits:$("rereaderHits"), locator:$("rereaderLocator"), source:$("rereaderSource"), title:$("rereaderTitle"), body:$("rereaderBody"), scroll:$("rereaderScroll")
+        back:$("closeRereader"), locator:$("rereaderLocator"), source:$("rereaderSource"), title:$("rereaderTitle"), body:$("rereaderBody"), scroll:$("rereaderScroll")
       };
       const e = this.elements;
+      this.find = window.DocumentFind.configure({
+        slot: $("rereaderFindSlot"), toggle: $("rereaderFindToggle"), scroll: e.scroll, plainText: true,
+        active: () => this.isOpen() && !e.local.hidden && Boolean(state.rereader),
+        capture: () => state.rereader?.capture(e.scroll),
+        restore: offset => state.rereader?.restore(e.scroll, offset || 0),
+        onStart: () => state.placeTracker?.pause(),
+        onStop: keep => state.placeTracker?.resume(keep)
+      });
       e.closeButton.addEventListener("click", () => this.close());
       e.search.addEventListener("input", () => {
         // Retire old work now, not only when the debounce timer fires.
@@ -35,16 +42,10 @@
       e.detail.addEventListener("click", event => this.run(() => this.handleDetailClick(event)));
       e.back.addEventListener("click", () => this.leaveLocal());
       e.continue.addEventListener("click", () => this.run(() => this.launchLatest()));
-      e.find.addEventListener("input", () => this.navigateFind(reader => reader.find(e.find.value)));
-      e.prev.addEventListener("click", () => this.navigateFind(reader => reader.step(-1)));
-      e.next.addEventListener("click", () => this.navigateFind(reader => reader.step(1)));
       e.view.addEventListener("keydown", evt => {
-        if (!state.rereader) return;
-        if (evt.key === "Escape") { evt.preventDefault(); this.leaveLocal(); }
-        else if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase()==="f") {
-          evt.preventDefault(); e.find.focus(); e.find.select();
-        } else if (evt.target===e.find && evt.key==="Enter") {
-          evt.preventDefault(); this.navigateFind(reader => reader.step(evt.shiftKey?-1:1));
+        if (state.rereader && evt.key === "Escape" && !evt.defaultPrevented && !evt.isComposing) {
+          evt.preventDefault();
+          this.leaveLocal();
         }
       });
     },
@@ -80,7 +81,7 @@
       const query = String(highlightQuery || "").trim().slice(0, 120);
       const opener = this.elements.detail.querySelector("[data-reread-actions] button") || this.elements.closeButton;
       return this.openLocal(article, query ? "read" : article.hasRereadPlace ? "continue" : "start", opener, {
-        query, continueIfUnmatched: true, onBack, backLabel
+        query, onBack, backLabel
       });
     },
     invalidate() {
@@ -227,7 +228,7 @@
       }
     },
     hasBodyMatch(id) { return Boolean(state.rows.find(row => row.id === id)?.bodyExcerpt); },
-    async openLocal(article, action, opener, { query, continueIfUnmatched = false, onBack, backLabel = "← 知识库" } = {}) {
+    async openLocal(article, action, opener, { query, onBack, backLabel = "← 知识库" } = {}) {
       const launch = ++state.localLaunch;
       opener.disabled = true;
       try {
@@ -250,12 +251,12 @@
         e.local.hidden = false;
         e.view.classList.add("is-rereading");
         const reader = state.rereader = window.LocalRereader.mount(e.body, saved.text);
-        e.find.value = action === "read" ? (query ?? state.filter?.query ?? "") : "";
+        const bodyQuery = this.hasBodyMatch(article.id) ? state.filter?.query : "";
+        const lookup = action === "read" ? (query ?? bodyQuery ?? "").trim() : "";
+        this.find.setBody(e.body);
         e.scroll.scrollTop = 0;
         e.scroll.focus({preventScroll:true});
-        const hits = reader.find(e.find.value);
-        this.updateHits(hits);
-        if (action === "continue" || (continueIfUnmatched && !hits.count && saved.savedOffset)) {
+        if (action === "continue" || (lookup && saved.savedOffset)) {
           if (saved.savedOffset) reader.restore(e.scroll, saved.savedOffset);
           else state.options?.setStatus?.("此处的正文已变更，从开头打开。");
         }
@@ -268,27 +269,18 @@
             if (launch === state.localLaunch) state.options?.setStatus?.("阅读位置暂时没保存，正文仍可阅读。");
           }
         });
+        if (lookup) this.find.open(lookup, { fromStart: true, focus: false });
         return true;
       } finally { if (opener.isConnected) opener.disabled = false; }
     },
-    navigateFind(action) {
-      if (!state.rereader) return;
-      const result = state.placeTracker ? state.placeTracker.programmatic(() => action(state.rereader)) : action(state.rereader);
-      this.updateHits(result);
-    },
     flushPlace() {
       return state.placeTracker?.flush() || state.placeTail;
-    },
-    updateHits(result) {
-      if(!result) return;
-      const e=this.elements;
-      e.hits.textContent=e.find.value.trim()?(result.count?`${result.index} / ${result.count}`:"无匹配"):"";
-      e.prev.disabled=e.next.disabled=result.count<2;
     },
     leaveLocal(focus = true) {
       if (!state.rereader) return;
       const e = this.elements, opener = state.localReturn, id = state.localArticleId, onBack = state.localOnBack;
       const epoch = ++state.localLaunch;
+      this.find.setBody(null);
       state.placeTail = state.placeTracker?.dispose() || state.placeTail;
       state.placeTracker = state.rereader = state.localReturn = state.localOnBack = null;
       e.body.replaceChildren(); e.local.hidden = true; e.view.classList.remove("is-rereading");

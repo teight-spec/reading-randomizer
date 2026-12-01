@@ -16,6 +16,8 @@
       this.flushPromise = null;
       this.flushQueued = false;
       this.bound = false;
+      this.lookup = null;
+      this.scrollHold = null;
       this.bind();
     }
 
@@ -26,6 +28,17 @@
         this.recordInteraction();
         this.updateScrollDepth();
       }, { passive: true });
+      for (const name of ["wheel", "touchmove", "pointerdown"]) {
+        this.scrollElement.addEventListener(name, (event) => {
+          if (event.isTrusted) this.recordScrollIntent();
+        }, { passive: true });
+      }
+      document.addEventListener("keydown", (event) => {
+        if (event.isTrusted && this.scrollElement.contains(event.target) &&
+            ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
+          this.recordScrollIntent();
+        }
+      });
       document.addEventListener("pointerdown", () => this.recordInteraction(), { passive: true });
       document.addEventListener("keydown", () => this.recordInteraction(), { passive: true });
       document.addEventListener("visibilitychange", () => {
@@ -44,6 +57,7 @@
         return;
       }
       if (this.session) this.stop();
+      this.lookup = this.scrollHold = null;
       const timestamp = new Date().toISOString();
       this.session = {
         ...context,
@@ -74,6 +88,7 @@
 
     async stop() {
       const session = this.session;
+      const anchor = session ? this.progressAnchor() : null;
       clearInterval(this.interval);
       this.interval = null;
       this.session = null;
@@ -83,7 +98,7 @@
       }
       const pendingFlush = this.flushPromise;
       if (pendingFlush) await pendingFlush.catch(() => null);
-      const result = await this.flushSession(session);
+      const result = await this.flushSession(session, anchor);
       if (!this.session) this.options?.onProgress?.(null);
       return result;
     }
@@ -96,7 +111,7 @@
       this.updateScrollDepth();
       if (this.isActivelyReading(now)) {
         this.session.activeMs += elapsed;
-        if (this.currentScrollDepth() >= SCROLL_TARGET) {
+        if (this.canCountScroll() && this.currentScrollDepth() >= SCROLL_TARGET) {
           this.session.bottomDwellMs += elapsed;
         }
       }
@@ -118,7 +133,7 @@
 
     isActivelyReading(now) {
       return Boolean(
-        this.session &&
+        this.session && !this.lookup &&
         document.visibilityState === "visible" &&
         document.hasFocus() &&
         this.options?.isReaderVisible?.() &&
@@ -133,15 +148,61 @@
     }
 
     updateScrollDepth() {
-      if (!this.session) return;
+      if (!this.session || !this.canCountScroll()) return;
       const currentDepth = this.currentScrollDepth();
       this.session.currentScrollDepth = currentDepth;
       this.session.maxScrollDepth = Math.max(this.session.maxScrollDepth, currentDepth);
     }
 
+    pauseForLookup(anchor) {
+      if (!this.session || this.lookup) return;
+      this.lookup = { anchor, sessionId: this.session.sessionId };
+    }
+
+    resumeAfterLookup(keep) {
+      const lookup = this.lookup;
+      this.lookup = null;
+      if (!lookup || this.session?.sessionId !== lookup.sessionId) return;
+      this.scrollHold = {
+        top: this.scrollElement.scrollTop,
+        anchor: keep ? this.options?.getAnchor?.() : lookup.anchor,
+        intendedAt: null
+      };
+      this.lastTickAt = Date.now();
+      this.recordInteraction();
+      // A chosen location can resume here next time. Looking at a hit alone
+      // never contributes to scroll progress, dwell, or the daily closeout.
+      if (keep) void this.flush();
+    }
+
+    isLookingUp() { return Boolean(this.lookup); }
+
+    recordScrollIntent() {
+      if (!this.lookup && this.scrollHold) {
+        this.scrollHold.intendedAt = Date.now();
+        this.scrollHold.top = this.scrollElement.scrollTop;
+      }
+    }
+
+    canCountScroll(explicit = false) {
+      if (this.lookup) return false;
+      if (this.scrollHold) {
+        // Resize, paper changes, and native focus restoration also send
+        // scroll events. They don't turn a lookup into completed reading.
+        const recentIntent = this.scrollHold.intendedAt !== null && Date.now() - this.scrollHold.intendedAt < 1200;
+        if (!recentIntent || Math.abs(this.scrollElement.scrollTop - this.scrollHold.top) <= 1) return explicit;
+        this.scrollHold = null;
+      }
+      return true;
+    }
+
+    progressAnchor() {
+      return this.lookup?.anchor || this.scrollHold?.anchor || this.options?.getAnchor?.() || null;
+    }
+
     getProgressSnapshot() {
       if (!this.session) return null;
-      const anchor = this.options?.getAnchor?.() || null;
+      const anchor = this.progressAnchor();
       return {
         sessionId: this.session.sessionId,
         articleUrl: this.session.articleUrl,
@@ -165,7 +226,7 @@
         return this.flushPromise;
       }
       const snapshot = { ...this.session };
-      this.flushPromise = this.flushSession(snapshot).finally(() => {
+      this.flushPromise = this.flushSession(snapshot, this.progressAnchor()).finally(() => {
         this.flushPromise = null;
         if (this.flushQueued) {
           this.flushQueued = false;
@@ -175,10 +236,9 @@
       return this.flushPromise;
     }
 
-    async flushSession(session) {
+    async flushSession(session, anchor) {
       if (!session?.articleUrl || !window.readerApi?.saveReadingProgress) return null;
       try {
-        const anchor = this.options?.getAnchor?.() || null;
         const result = await window.readerApi.saveReadingProgress({
           sessionId: session.sessionId,
           articleUrl: session.articleUrl,

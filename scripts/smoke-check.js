@@ -78,6 +78,8 @@ const required = [
   "src/renderer/readingTracker.js",
   "src/renderer/knowledgeUi.js",
   "src/renderer/localRereader.js",
+  "src/renderer/documentFind.js",
+  "src/renderer/editorial-reader.css",
   "src/renderer/localIntake.js",
   "src/renderer/local-intake.css",
   "src/renderer/portableLibrary.js",

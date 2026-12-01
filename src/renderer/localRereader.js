@@ -26,11 +26,6 @@
     }
     return spans;
   }
-  function matches(folded, query) {
-    const key = fold(query.trim()), offsets = [];
-    if (key) for (let at = 0, i; (i = folded.indexOf(key, at)) !== -1; at = i + key.length) offsets.push(i);
-    return offsets;
-  }
   // Ordered geometry queries, rather than laying out the whole article on every scroll.
   function firstIndex(length, predicate) {
     let low = 0, high = length;
@@ -49,7 +44,7 @@
 
   function characterRect(paragraph, relative) {
     const doc = paragraph.ownerDocument;
-    const walker = doc.createTreeWalker(paragraph, 4); // SHOW_TEXT, including a live find mark
+    const walker = doc.createTreeWalker(paragraph, 4); // SHOW_TEXT
     for (let leaf = walker.nextNode(); leaf; leaf = walker.nextNode()) {
       if (relative < leaf.length) {
         const range = doc.createRange();
@@ -67,18 +62,18 @@
   }
 
   function trackPlace({ scroll, readOffset, save, delay = 780, initial = null, onError = () => {} }) {
-    let baseline = scroll.scrollTop, pendingValue = null, queuedValue = initial, timer = null;
+    let baseline = scroll.scrollTop, pendingValue = null, queuedValue = initial, timer = null, paused = false;
     let tail = Promise.resolve();
     const moved = () => Math.abs(scroll.scrollTop - baseline) > 1;
     const onScroll = () => {
-      if (!timer && moved()) timer = setTimeout(flush, delay);
+      if (!paused && !timer && moved()) timer = setTimeout(flush, delay);
     };
     scroll.addEventListener("scroll", onScroll, { passive: true });
 
     function flush() {
       clearTimeout(timer);
       timer = null;
-      if (moved()) {
+      if (!paused && moved()) {
         const offset = readOffset();
         if (Number.isSafeInteger(offset) && offset >= 0) pendingValue = offset;
         baseline = scroll.scrollTop;
@@ -99,11 +94,18 @@
 
     return {
       flush,
-      programmatic(action) {
+      pause() {
         void flush();
-        const result = action();
+        paused = true;
+      },
+      resume(keep = false) {
         baseline = scroll.scrollTop;
-        return result;
+        paused = false;
+        if (keep) {
+          const offset = readOffset();
+          if (Number.isSafeInteger(offset) && offset >= 0) pendingValue = offset;
+          void flush();
+        }
       },
       dispose() {
         scroll.removeEventListener("scroll", onScroll);
@@ -113,33 +115,14 @@
   }
 
   function mount(container, text) {
-    const doc = container.ownerDocument, spans = passages(text), folded = fold(text);
+    const doc = container.ownerDocument, spans = passages(text);
     const nodes = spans.map(({start,end}) => {
       const p = doc.createElement("p"); p.textContent = text.slice(start,end); return p;
     });
     const frag = doc.createDocumentFragment();
     for (const node of nodes) frag.append(node);
     container.replaceChildren(frag);
-    let query = "", offsets = [], at = -1, marked = [];
-    function paint() {
-      for (const i of marked) nodes[i].textContent = text.slice(spans[i].start, spans[i].end);
-      marked = [];
-      if (at < 0) return {index:0,count:0};
-      const begin = offsets[at], finish = begin + query.length;
-      const lo = firstIndex(spans.length, (i) => spans[i].end > begin);
-      let first;
-      for (let i=lo; i<spans.length && spans[i].start<finish; i++) {
-        const {start,end} = spans[i], a=Math.max(start,begin), b=Math.min(end,finish);
-        const mark = doc.createElement("mark"); mark.textContent = text.slice(a,b);
-        nodes[i].replaceChildren(text.slice(start,a), mark, text.slice(b,end));
-        marked.push(i); first ||= mark;
-      }
-      first?.scrollIntoView?.({block:"center",behavior:"instant"});
-      return {index:at+1,count:offsets.length};
-    }
     return {
-      find(value) {query = value.trim(); offsets = matches(folded,query); at = offsets.length ? 0 : -1; return paint();},
-      step(delta) {if (offsets.length) at=(at+delta+offsets.length)%offsets.length; return paint();},
       capture(scroll) {
         if (scroll.scrollTop <= 2 || !nodes.length) return 0;
         const edge = scroll.getBoundingClientRect().top + 12;
@@ -159,5 +142,5 @@
       }
     };
   }
-  return { passages, matches, fold, mount, trackPlace, codePointStart };
+  return { passages, fold, mount, trackPlace, codePointStart };
 });

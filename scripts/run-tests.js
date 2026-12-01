@@ -1644,6 +1644,7 @@ require("./reliability-batch2-tests")({ test, fs, path, assert, os });
 require("./local-intake-tests")({ test,fs,path,assert,os });
 require("./portable-library-tests")({ test,fs,path,assert,os });
 require("./queued-reading-tests")({ test,fs,path,assert,os });
+require("./document-find-tests")({test,fs,path,assert});
 require("./rereading-continuation-tests")({test,fs,path,assert,os});
 require("./local-rereading-ui-tests")({test,fs,path,assert,os});
 require("./local-rereading-tests")({test,fs,path,assert,os});

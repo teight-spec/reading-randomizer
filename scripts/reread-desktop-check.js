@@ -63,7 +63,7 @@ app.once("browser-window-created",(_ev,win)=>{
       await waitFor("document.querySelector('#knowledgeMetadataForm')?.dataset.articleId==='1' && document.querySelector('.knowledge-match mark')?.textContent==='青岬'"); await picture("library-match"); await click('[data-knowledge-action="read"]');await waitFor("document.querySelector('#rereaderHits').textContent==='1 / 2'");
       const scrolled=await js("document.getElementById('rereaderScroll').scrollTop"); assert.ok(scrolled>0,"late hit is actually scrolled into view");
       await click("#rereaderNext");await waitFor("document.querySelector('#rereaderHits').textContent==='2 / 2'");await picture("offline-hit");
-      const measure=async()=>js(`(()=>{const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};};return {viewport:[innerWidth,innerHeight], scrollPane:rect(document.querySelector('#rereaderScroll')), mark:rect(document.querySelector('#rereaderBody mark')), documentWide:document.documentElement.scrollWidth>innerWidth}})()`);
+      const measure=async()=>js(`(()=>{const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};};return {viewport:[innerWidth,innerHeight], scrollPane:rect(document.querySelector('#rereaderScroll')), mark:rect([...(CSS.highlights.get('suiyue-find-current') || [])][0]), documentWide:document.documentElement.scrollWidth>innerWidth}})()`);
       const metrics=await measure();
       assert.ok(!metrics.documentWide);assert.ok(metrics.mark.y>=metrics.scrollPane.y && metrics.mark.y<metrics.scrollPane.y+metrics.scrollPane.h);
       win.setSize(980,680);await waitFor("innerWidth===980");

@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="./local-intake.css">
   <link rel="stylesheet" href="./portable-library.css">
   <link rel="stylesheet" href="./queued-reading.css">
+  <link rel="stylesheet" href="./editorial-reader.css">
 </head>
 <body>
   <main class="reader-app">
@@ -74,9 +75,16 @@
           <button id="quoteCardButton" class="ghost" type="button" title="金句海报工坊">制卡</button>
           <button id="zenModeButton" class="ghost" type="button" aria-pressed="false" title="专注沉浸模式 (快捷键 F)">专注</button>
           <button id="readLaterButton" class="ghost" type="button">稍后读</button>
+          <button id="articleFindToggle" class="ghost document-find-toggle" type="button" aria-expanded="false" aria-keyshortcuts="Meta+F" title="查找正文（⌘F）" hidden>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6.9" cy="6.9" r="4.3"/><path d="m10.4 10.4 3 3"/></svg>
+            <span>查找</span>
+          </button>
+          <button id="readerLayoutButton" class="ghost" type="button" aria-haspopup="dialog">版式</button>
           <button id="originalButton" class="ghost" type="button">原文</button>
         </nav>
       </header>
+
+      <div id="articleFindSlot" class="document-find-slot" data-find-prefix="article" hidden></div>
 
       <section class="content-shell">
         <section class="reading-stage">
@@ -116,23 +124,6 @@
           <div id="readingCloseout" class="reading-closeout hidden" aria-hidden="true">
             <p class="reading-closeout-kicker">正文到这里了</p>
             <button id="readingCloseoutNext" class="reading-closeout-next" type="button">继续，去下一篇</button>
-          </div>
-          <div class="reader-controls" aria-label="阅读设置">
-            <span class="reader-control-label">纸色</span>
-            <div class="theme-swatches" role="group" aria-label="阅读主题">
-              <button class="theme-swatch active" type="button" data-theme-choice="paper" title="素纸" aria-label="素纸主题"></button>
-              <button class="theme-swatch" type="button" data-theme-choice="sepia" title="暖羊皮" aria-label="暖羊皮主题"></button>
-              <button class="theme-swatch" type="button" data-theme-choice="dusk" title="暮色" aria-label="暮色主题"></button>
-              <button class="theme-swatch" type="button" data-theme-choice="ink" title="墨夜" aria-label="墨夜主题"></button>
-            </div>
-            <span class="reader-control-divider" aria-hidden="true"></span>
-            <span class="reader-control-label">字号</span>
-            <button id="fontMinusButton" class="ghost" aria-label="减小字号">小</button>
-            <button id="fontPlusButton" class="ghost" aria-label="增大字号">大</button>
-            <span class="reader-control-divider" aria-hidden="true"></span>
-            <span class="reader-control-label">版心</span>
-            <button id="widthMinusButton" class="ghost">窄版</button>
-            <button id="widthPlusButton" class="ghost">宽版</button>
           </div>
           <div class="reader-next-actions">
             <button id="saveAndNextButton" class="reader-next-secondary" type="button">存下再换</button>
@@ -284,17 +275,16 @@
           <section id="knowledgeRereader" class="local-reader" aria-label="本地全文" hidden>
             <header class="local-reader-tools">
               <div class="local-reader-location"><button class="ghost" id="closeRereader">← 知识库</button><span id="rereaderLocator"></span></div>
-              <div class="local-reader-find">
-                <input id="rereaderFind" type="search" maxlength="500" aria-label="在本文中查找" placeholder="在本文中查找">
-                <small id="rereaderHits" role="status"></small>
-                <button class="ghost" id="rereaderPrev" aria-label="上一处匹配">↑</button>
-                <button class="ghost" id="rereaderNext" aria-label="下一处匹配">↓</button>
-              </div>
+              <button id="rereaderFindToggle" class="ghost document-find-toggle" type="button" aria-expanded="false" aria-keyshortcuts="Meta+F" title="查找正文（⌘F）" hidden>
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6.9" cy="6.9" r="4.3"/><path d="m10.4 10.4 3 3"/></svg>
+                <span>查找</span>
+              </button>
             </header>
+            <div id="rereaderFindSlot" class="document-find-slot" data-find-prefix="rereader" hidden></div>
             <div class="local-reader-scroll" id="rereaderScroll" tabindex="0" aria-label="已保存的正文">
-              <article class="local-reader-paper">
+              <article class="local-reader-paper editorial-paper">
                 <span class="eyebrow" id="rereaderSource"></span>
-                <h2 id="rereaderTitle"></h2>
+                <h2 id="rereaderTitle" class="editorial-title"></h2>
                 <div id="rereaderBody" class="local-reader-prose"></div>
                 <footer>全文完</footer>
               </article>
@@ -365,7 +355,13 @@
       <div class="intake-frame">
         <header class="intake-header">
           <span class="eyebrow">随阅 · 本地阅读</span>
-          <button id="localIntakeClose" class="ghost" type="button">关闭</button>
+          <div class="intake-top-actions">
+            <button id="intakeFindToggle" class="ghost document-find-toggle" type="button" aria-expanded="false" aria-keyshortcuts="Meta+F" title="查找正文（⌘F）" hidden>
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6.9" cy="6.9" r="4.3"/><path d="m10.4 10.4 3 3"/></svg>
+              <span>查找</span>
+            </button>
+            <button id="localIntakeClose" class="ghost" type="button">关闭</button>
+          </div>
         </header>
         <form id="localIntakeForm" data-intake-section="compose" novalidate>
           <h2 id="localIntakeHeading-compose" tabindex="-1">带一篇文章进来</h2>
@@ -381,10 +377,11 @@
           </div>
         </form>
         <section id="localIntakePreview" data-intake-section="preview" hidden>
+          <div id="intakeFindSlot" class="document-find-slot" data-find-prefix="intake" hidden></div>
           <div class="intake-reading" id="localIntakeScroll" tabindex="0" aria-label="正文预览">
-            <article class="local-reader-paper">
+            <article class="local-reader-paper editorial-paper">
               <span class="eyebrow" id="localIntakeKicker"></span>
-              <h2 id="localIntakeHeading-preview" tabindex="-1"></h2>
+              <h2 id="localIntakeHeading-preview" class="editorial-title" tabindex="-1"></h2>
               <div id="localIntakeProse" class="local-reader-prose"></div>
             </article>
           </div>
@@ -426,7 +423,7 @@
       <section>
         <h2 id="backupHeading" tabindex="-1">正文备份</h2>
         <div id="backupOptions">
-          <p id="backupDescription">带走已保存的正文、标题、出处和重读位置。</p>
+          <p id="backupDescription">备份知识库的正文、标题、出处和重读位置。稍后读清单不在备份里。</p>
           <div class="backup-actions">
             <button type="button" id="backupExport">导出备份…</button>
             <button type="button" id="backupChoose" class="ghost">选择备份文件…</button>
@@ -634,6 +631,20 @@
     </dialog>
   </main>
 
+  <template id="documentFindTemplate">
+    <div class="document-find" role="search" aria-label="查找当前文章">
+      <input data-find="Find" type="search" maxlength="500" placeholder="在本文中查找" aria-label="在本文中查找" autocomplete="off" spellcheck="false">
+      <span data-find="Hits" class="document-find-count" aria-hidden="true"></span>
+      <span data-find="Note" class="document-find-note" aria-hidden="true"></span>
+      <span data-find="Live" class="visually-hidden" role="status" aria-atomic="true"></span>
+      <div class="document-find-actions">
+        <button data-find="Prev" class="ghost document-find-arrow" type="button" aria-label="上一处匹配" title="上一处匹配（⇧Enter）" disabled>↑</button>
+        <button data-find="Next" class="ghost document-find-arrow" type="button" aria-label="下一处匹配" title="下一处匹配（Enter）" disabled>↓</button>
+        <button data-find="Done" class="ghost" type="button" aria-label="关闭查找" title="关闭查找（Esc）">关闭</button>
+        <button data-find="Keep" class="ghost document-find-keep" type="button" title="记住这里并继续读" hidden>从此处读</button>
+      </div>
+    </div>
+  </template>
   <script src="./onboardingSelection.js"></script>
   <script src="./readingAnchor.js"></script>
   <script src="../main/services/readingLoopState.js"></script>
@@ -642,6 +653,7 @@
   <script src="./readingTracker.js"></script>
   <script src="./knowledgeCopy.js"></script>
   <script src="./localRereader.js"></script>
+  <script src="./documentFind.js"></script>
   <script src="./starterEssay.js"></script>
   <script src="./localIntake.js"></script>
   <script src="./portableLibrary.js"></script>

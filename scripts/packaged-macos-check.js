@@ -7,10 +7,13 @@ const { once } = require("node:events");
 const { createServer } = require("node:http");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { DatabaseSync } = require("node:sqlite");
+const { ArticleCache } = require("../src/main/services/articleCache");
+const { assignCurrent, createState } = require("../src/main/services/readingLoopState");
 const { SiteStore } = require("../src/main/services/siteStore");
 const { KnowledgeDatabase } = require("../src/main/services/knowledgeDatabase");
 const { createBackupController } = require("../src/main/services/portableLibrary");
 const manifest = require("../package.json");
+const currentMatch = "[...(CSS.highlights.get('suiyue-find-current') || [])][0]?.toString()";
 
 const title = "盐渍海风与站台";
 const phrase = "青石标记 Φ-773";
@@ -114,10 +117,10 @@ async function connect(app) {
   };
   const wait = (label, expression, timeout) => until(label, () => js(expression), timeout);
   const click = (selector) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  const press = async (key, code, windowsVirtualKeyCode) => {
-    const nativeVirtualKeyCode = { Enter: 36, Tab: 48, Escape: 53 }[key];
-    const event = { key, code, windowsVirtualKeyCode, nativeVirtualKeyCode };
-    await command("Input.dispatchKeyEvent", { type: "keyDown", ...event, ...(key === "Enter" ? { text: "\r", unmodifiedText: "\r" } : {}) });
+  const press = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+    const nativeVirtualKeyCode = { Enter: 36, Tab: 48, Escape: 53, f: 3, g: 5 }[key];
+    const event = { key, code, windowsVirtualKeyCode, nativeVirtualKeyCode, modifiers };
+    await command("Input.dispatchKeyEvent", { type: modifiers & 4 ? "rawKeyDown" : "keyDown", ...event, ...(key === "Enter" ? { text: "\r", unmodifiedText: "\r" } : {}) });
     await command("Input.dispatchKeyEvent", { type: "keyUp", ...event });
   };
   async function selectFile(selector, file) {
@@ -127,7 +130,13 @@ async function connect(app) {
     await command("DOM.setFileInputFiles", { nodeId, files: [file] });
   }
   await wait("bundled renderer and sandboxed preload", "document.readyState === 'complete' && !!window.readerApi");
-  return { command, js, wait, click, press, selectFile, page };
+  async function find(prefix, query) {
+    await command("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await press("f", "KeyF", 70, 4);
+    await wait("physical shortcut focuses current document search", 'document.activeElement.id===' + JSON.stringify(prefix + "Find"));
+    await command("Input.insertText", { text: query });
+  }
+  return { command, js, wait, click, press, selectFile, page, find };
 }
 
 async function waitExit(app, label, limit = 7_000) {
@@ -190,6 +199,18 @@ async function main() {
     await page.wait("welcome without account, settings, or network", "!document.querySelector('#onboardingView').classList.contains('hidden')");
     assert.ok(!first.logs().includes('"channel":"knowledge:settings"'), "Do not probe secure storage in first-run UI");
     assert.ok(await page.js("!document.querySelector('#drawer').open && document.documentElement.scrollWidth <= innerWidth"));
+    await page.command("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await page.js("document.querySelector('[data-local-intake=sample]').focus()");
+    await page.press("Enter", "Enter", 13);
+    await page.wait("starter has the same hidden-until-open lookup", "!document.querySelector('#intakeFindToggle').hidden && document.querySelector('#intakeFindSlot').hidden");
+    await page.find("intake", "背朝马路");
+    await page.wait("starter finds a literal passage", currentMatch + " === '背朝马路'");
+    await page.press("Escape", "Escape", 27);
+    await page.wait("first Esc closes search, not the article", "document.querySelector('#localIntakeDialog').open && document.querySelector('#intakeFindSlot').hidden");
+    assert.equal(await page.js("document.querySelector('#intakeFind').value"), "");
+    await page.press("Escape", "Escape", 27);
+    await page.wait("second Esc returns focus to the starter button", "!document.querySelector('#localIntakeDialog').open && document.activeElement.dataset.localIntake==='sample'");
+    assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 0);
     await page.click('#onboardingStepWelcome [data-local-intake="compose"]');
     await page.js(`document.querySelector('#localIntakeText').value=${JSON.stringify(body)}`);
     await page.click('#localIntakeForm button[type="submit"]');
@@ -267,7 +288,7 @@ async function main() {
     await page.js(`(() => { const input = document.querySelector('#knowledgeSearchInput'); input.value = ${JSON.stringify(phrase)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await page.wait("find the exact stored text", `document.querySelector('.knowledge-match mark')?.textContent === ${JSON.stringify(phrase)}`);
     await page.click('[data-knowledge-action="read"]');
-    await page.wait("exact hit opens in the mounted copy", `document.querySelector('#rereaderBody mark')?.textContent === ${JSON.stringify(phrase)}`);
+    await page.wait("exact hit opens in the mounted copy", currentMatch + " === " + JSON.stringify(phrase));
     assert.equal(await page.js("getComputedStyle(document.querySelector('#rereaderBody')).fontSize"), "21px");
     assert.equal(await page.js("document.documentElement.dataset.theme"), "ink");
     assert.equal(await page.js("performance.getEntriesByType('resource').filter(({ name }) => /^https?:/.test(name)).length"), 0);
@@ -343,7 +364,17 @@ async function main() {
     await page.js(`(() => { const input = document.querySelector('#knowledgeSearchInput'); input.value = ${JSON.stringify(exactQuote)}; input.dispatchEvent(new Event('input', { bubbles:true })); })()`);
     await page.wait("restored original wording is searchable", `document.querySelector('.knowledge-match mark')?.textContent===${JSON.stringify(exactQuote)}`);
     await page.click('[data-knowledge-action="read"]');
-    await page.wait("restored excerpt opens at the exact text", `document.querySelector('#rereaderBody mark')?.textContent===${JSON.stringify(exactQuote)}`);
+    await page.wait("restored excerpt opens at the exact text", currentMatch + " === " + JSON.stringify(exactQuote));
+    await page.press("Escape", "Escape", 27);
+    await page.wait("Esc returns to the previous archived place, keeping the original reader open", "!document.querySelector('#knowledgeRereader').hidden && document.querySelector('#rereaderFindSlot').hidden");
+    await page.js("window.KnowledgeUI.flushPlace()");
+    assert.equal(await page.js(`window.readerApi.openSavedReread(${imported.id}).then(r=>r.savedOffset)`), place);
+    await page.find("rereader", exactQuote);
+    await page.wait("archive hit can be kept explicitly", currentMatch + "===" + JSON.stringify(exactQuote));
+    await page.click("#rereaderKeep");
+    await page.wait("keep closes search and stays in the article", "document.querySelector('#rereaderFindSlot').hidden && !document.querySelector('#knowledgeRereader').hidden");
+    await page.js("window.KnowledgeUI.flushPlace()");
+    assert.ok(await page.js(`window.readerApi.openSavedReread(${imported.id}).then(r=>r.savedOffset > ${place})`));
     await page.click("#closeRereader");
     await page.click(launchBackup);
     await page.selectFile("#backupFile", archiveFile);
@@ -422,6 +453,26 @@ async function main() {
       return scroller.scrollTop;
     })()`);
     assert.ok(beforeClose > 1000);
+    stage = "read-later find restores the same place despite a late lookup";
+    const scrollProbe = "document.querySelector('#readerModeView').scrollTop";
+    const contentBefore = await page.js("document.querySelector('.document-prose').innerHTML");
+    assert.equal(await page.js("document.querySelectorAll('.reader-controls').length"), 0);
+    assert.equal(await page.js("Array.from(document.querySelectorAll('.editorial-paper h1,.editorial-paper h2')).filter(n=>n.getClientRects().length&&n.textContent==='港口潮位日记').length"), 1);
+    await page.find("article", "第 86 段记录");
+    await page.wait("lookup finds the bottom without modifying the source DOM", currentMatch + "==='第 86 段记录'");
+    assert.ok(await page.js(scrollProbe) > beforeClose + 1000);
+    assert.equal(await page.js("document.querySelector('.document-prose').innerHTML"), contentBefore);
+    const paused = await page.js("window.ReaderProgressTracker.getProgressSnapshot()");
+    assert.ok(paused.anchor.progressPercent < 75 && paused.maxScrollDepth < .75);
+    const findAx = await page.command("Accessibility.getFullAXTree");
+    assert.ok(findAx.nodes.some(n => !n.ignored && n.role?.value === "searchbox" && n.name?.value === "在本文中查找"));
+    assert.ok(findAx.nodes.some(n => !n.ignored && n.role?.value === "button" && n.name?.value === "下一处匹配"));
+    assert.ok(findAx.nodes.some(n => !n.ignored && n.name?.value === "第 1 处，共 1 处"));
+    await page.press("Escape", "Escape", 27);
+    await page.wait("find bar collapses and does not reset focus", "document.querySelector('#articleFindSlot').hidden && document.activeElement.id==='readerModeView'");
+    const queueReturnPx = Math.abs((await page.js(scrollProbe)) - beforeClose);
+    assert.ok(queueReturnPx <= 2, "Queue return delta: " + queueReturnPx);
+
     await page.click("#returnFromQueued");
     await page.wait("return is to the exact shelf item", `document.activeElement.dataset.shelfUrl===${JSON.stringify(link)}`);
     assert.ok((await page.js("window.readerApi.listShelf()")).later.find(r => r.articleUrl === link).offlineCopy);
@@ -447,11 +498,137 @@ async function main() {
     await new Promise((resolve, reject) => queueFixtureServer.close((error) => error ? reject(error) : resolve()));
     queueFixtureServer = null;
 
+    stage = "daily reading stays private and uncompleted during a long-document lookup";
+    const dailyProfile = path.join(root, "daily-profile"), dailyUrl = "https://daily-fixture.invalid/day";
+    await fs.mkdir(dailyProfile, { mode: 0o700 });
+    const dailySite = await new SiteStore(dailyProfile).addSite({ title: "随阅纸面测试", url: "https://daily-fixture.invalid/" });
+    const unique = "银灯已熄";
+    const paragraphCount = 1300;
+    const paragraphs = Array.from({ length: paragraphCount }, (_, n) => {
+      const last = n === paragraphCount - 1 ? unique + "。在最后两行的落款有另一处灯。" : "港口日记，第 " + (n + 1) + " 段。";
+      return "<p>" + last + " 记录时间和风向、风与日光。船票已带在身上，翻阅时手指沿着海图缓慢地走动。另有浮标一字排开。".repeat(3)
+        + (n === 125 || n === 786 ? "临时<strong>查证</strong>连贯" : "") + "</p>";
+    });
+    const dailyText = paragraphs.join("\n").replace(/<[^>]+>/g, "");
+    const dailyTitle = "在潮水经过以前";
+    await new ArticleCache(dailyProfile).putReady(dailySite, { url: dailyUrl, title: dailyTitle, source: "fixture" },
+      { url: dailyUrl, title: dailyTitle, textContent: dailyText, content: paragraphs.join("\n") });
+    await fs.writeFile(path.join(dailyProfile, "reading-loop.json"), JSON.stringify(assignCurrent(createState(), {
+      articleUrl: dailyUrl, articleTitle: dailyTitle, siteId: dailySite.id, siteTitle: dailySite.title, siteDomain: dailySite.domain
+    }, { via: "resume", enteredBody: true })));
+    const daily = open(dailyProfile);
+    page = await connect(daily);
+    await page.wait("the original Today reader, not the saved-link view", "document.querySelector('.editorial-title')?.textContent==='在潮水经过以前' && !!window.ReaderProgressTracker.getProgressSnapshot()");
+    assert.ok(await page.js("!document.body.classList.contains('is-queued-reading') && !document.querySelector('#articleFindToggle').hidden"));
+    await page.js(`(() => {
+      const scroll=document.querySelector('#readerModeView'), p=document.querySelectorAll('.document-prose p')[34];
+      scroll.scrollTop+=p.getBoundingClientRect().top-scroll.getBoundingClientRect().top-3;
+      scroll.focus({preventScroll:true});
+    })()`);
+    await page.wait("day anchor before lookup", "window.ReaderProgressTracker.getProgressSnapshot().anchor.paragraphIndex===34");
+    const origin = await page.js("window.ReaderProgressTracker.getProgressSnapshot()");
+    await page.command("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await page.press("f", "KeyF", 70, 4);
+    await page.wait("daily finder is focused", "document.activeElement.id==='articleFind' && getComputedStyle(document.querySelector('.reader-next-actions')).visibility==='hidden'");
+    const coldLookupMs = await page.js(`(async () => {
+      const field=document.querySelector('#articleFind'), out=document.querySelector('#articleHits'), start=performance.now();
+      return Promise.race([new Promise(resolve=>{
+        const observer=new MutationObserver(()=>{
+          if (out.textContent!=='1 / 2') return;
+          observer.disconnect();
+          resolve(Math.round(performance.now()-start));
+        });
+        observer.observe(out,{childList:true});
+        field.value='临时查证连贯'; field.dispatchEvent(new Event('input',{bubbles:true}));
+      }),new Promise((_,reject)=>setTimeout(()=>reject(new Error('short phrase missing')),3000))]);
+    })()`);
+    assert.ok(coldLookupMs < 300, "Cold lookup did not arrive promptly: " + coldLookupMs);
+
+    await page.wait("source formatting does not break a phrase match", "document.querySelector('#articleHits').textContent==='1 / 2' && " + currentMatch + "==='临时查证连贯'");
+    await page.press("Enter", "Enter", 13);
+    await page.wait("Enter selects the next occurrence", "document.querySelector('#articleHits').textContent==='2 / 2'");
+    await page.press("Enter", "Enter", 13, 8);
+    await page.wait("Shift+Enter goes to the previous occurrence", "document.querySelector('#articleHits').textContent==='1 / 2'");
+    const lookupMs = await page.js(`(async () => {
+      const field=document.querySelector('#articleFind'), out=document.querySelector('#articleHits'), start=performance.now();
+      return Promise.race([new Promise(resolve=>{
+        const observer=new MutationObserver(()=>{
+          if (out.textContent!=='1 / 1') return;
+          observer.disconnect();
+          resolve(Math.round(performance.now()-start));
+        });
+        observer.observe(out,{childList:true});
+        field.value='银灯已熄'; field.dispatchEvent(new Event('input',{bubbles:true}));
+      }),new Promise((_,reject)=>setTimeout(()=>reject(new Error('short phrase missing')),3000))]);
+    })()`);
+    assert.ok(lookupMs < 300, "Renderer result did not arrive promptly: " + lookupMs);
+    assert.ok(await page.js("document.querySelector('#readerModeView').scrollTop > 40000"));
+    await page.js("window.ReadingLoopView.evaluateCloseout(); window.ReaderProgressTracker.tick();");
+    assert.deepEqual(await page.js("window.ReaderProgressTracker.getProgressSnapshot().anchor"), origin.anchor);
+    assert.ok(await page.js("document.querySelector('#readingCloseout').classList.contains('hidden')"));
+    assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 0);
+    await page.command("Emulation.setDeviceMetricsOverride", { width: 980, height: 680, deviceScaleFactor: 1, mobile: false });
+    await page.wait("compact desktop does not clip lookup or toolbar", "innerWidth===980 && document.documentElement.scrollWidth<=980 && document.querySelector('.toolbar').getBoundingClientRect().right<=980 && document.querySelector('#articleKeep').getBoundingClientRect().right<=980");
+    await page.press("Escape", "Escape", 27);
+    const reflow = await page.js(`(() => {
+      const sc=document.querySelector('#readerModeView'), p=document.querySelectorAll('.document-prose p')[34];
+      const offset=p.getBoundingClientRect().top-sc.getBoundingClientRect().top;
+      return { width:innerWidth, offset, includesStart:offset<32 && offset + p.getBoundingClientRect().height>0 };
+    })()`);
+    assert.ok(reflow.includesStart, JSON.stringify(reflow));
+    await page.click("#zenModeButton");
+    await page.find("article", unique);
+    await page.wait("a focused reading page still allows lookup without an overlapping exit control",
+      "document.body.classList.contains('is-zen-mode') && !document.querySelector('#articleFindSlot').hidden && getComputedStyle(document.querySelector('#zenExitButton')).visibility==='hidden' && document.querySelector('#articleKeep').getClientRects().length>0");
+    await page.press("Escape", "Escape", 27);
+    await page.wait("find exits first when in focus mode", "document.body.classList.contains('is-zen-mode') && document.querySelector('#articleFindSlot').hidden");
+    await page.press("Escape", "Escape", 27);
+    await page.wait("second Esc exits focus mode", "!document.body.classList.contains('is-zen-mode')");
+    const ratios = [];
+    for (const theme of ["paper","sepia","dusk","ink"]) {
+      await page.click("#readerLayoutButton");
+      await page.wait("unified layout preferences opened", "document.querySelector('#drawer').open");
+      await page.click('[data-theme-choice="' + theme + '"]');
+      await page.press("Escape", "Escape", 27);
+      await page.wait("layout preferences closed and focus restored", "!document.querySelector('#drawer').open && document.activeElement.id==='readerLayoutButton'");
+      await page.find("article", "找不到这一句话");
+      await page.wait("no matches is clear without changing the passage", "document.querySelector('#articleHits').textContent==='无匹配' && !CSS.highlights.has('suiyue-find-current') && document.querySelector('#articleKeep').hidden");
+      const values = await page.js(`(() => {
+        const box=document.querySelector('#articleFind'), slot=document.querySelector('#articleFindSlot');
+        const l=c=>c.match(/\\d+/g).slice(0,3).map(Number).map(n=>{const v=n/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4})
+          .reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
+        const contrast=(a,b)=>{const x=l(a),y=l(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
+        const input=getComputedStyle(box), panel=getComputedStyle(slot);
+        return {text:contrast(input.color,input.backgroundColor),focus:contrast(input.outlineColor,panel.backgroundColor),
+          thickness:parseFloat(input.outlineWidth), count:contrast(panel.color,panel.backgroundColor)};
+      })()`);
+      assert.ok(values.text >= 4.5 && values.count >= 4.5 && values.focus >= 3 && values.thickness >= 2, JSON.stringify({ theme,...values }));
+      ratios.push({ theme,...values });
+      await page.press("Escape", "Escape", 27);
+    }
+    // Leave the app with the lookup still open; a normal quit must flush the
+    // pre-lookup anchor, not the temporary viewport after looking ahead.
+    await page.find("article", unique);
+    await page.wait("last result is shown again", currentMatch + "=== '银灯已熄'");
+    assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 0);
+    await quit(daily);
+    const dailyDb = new KnowledgeDatabase(dailyProfile);
+    try {
+      const saved = dailyDb.getReadingPosition(dailyUrl);
+      assert.equal(saved.anchor.paragraphIndex, 34);
+      assert.ok(saved.maxScrollDepth < .15);
+      assert.equal(dailyDb.getStats().total, 0);
+    } finally { dailyDb.close(); }
+    const readingLoop = JSON.parse(await fs.readFile(path.join(dailyProfile,"reading-loop.json"),"utf8"));
+    assert.ok(!readingLoop.current.crossedAt && !readingLoop.pendingInvite);
     console.log(JSON.stringify({ gate: "packaged-macos", format: supplied.endsWith(".dmg") ? "disk-image" : "app-bundle",
       macos: mac("sw_vers", ["-productVersion"]), arch: process.arch, appVersion: manifest.version, codesign: "strict-verified",
       separateInstallLocation: true, firstLaunch: true, keyboardSettings: true, sameProfileSingleOwner: true,
       saveOnWindowClose: true, reopenFromDuplicate: true, preferencesAfterMove: true, offlineExactTextRecovery: true,
       externalRendererResources: 0, analysisJobs: 0, damagedDatabasePreserved: true,
+      documentLookup: { starter: true, live: true, cachedQueue: true, archive: true, restoredArchivePlace: true,
+        documentUnchanged: true, explicitArchivePositionOnly: true, queueReturnPx, reflow, dailyAnchorPreservedOnQuit: true, didNotAdvance: true,
+        localFixtureCharacters: dailyText.length, coldLookupMs, cachedQueryResultMs: lookupMs, ratios },
       portability: { fileExported: true, filePickerIntoCleanApp: true, invalidFileRejected: true, cancelDidNotWrite: true,
         findOriginalOffline: true, samePosition: true, duplicateDoesNotWrite: true, manualNativeSaveDialog: false },
       intentionalQueue: { captureNoRequests: true, exactFirstGet: requests.length, inlineOfflineFailure: true,

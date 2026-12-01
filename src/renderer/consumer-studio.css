@@ -41,7 +41,6 @@
   background: #efe5d2;
 }
 
-:root[data-theme="sepia"] .reader-controls,
 :root[data-theme="sepia"] #nextButton,
 :root[data-theme="sepia"] .status,
 :root[data-theme="sepia"] .resume-prompt,
@@ -88,7 +87,6 @@
   background: #1f232b;
 }
 
-:root[data-theme="dusk"] .reader-controls,
 :root[data-theme="dusk"] #nextButton,
 :root[data-theme="dusk"] .status,
 :root[data-theme="dusk"] .resume-prompt,
@@ -142,7 +140,6 @@
   background: #121215;
 }
 
-:root[data-theme="ink"] .reader-controls,
 :root[data-theme="ink"] #nextButton,
 :root[data-theme="ink"] .status,
 :root[data-theme="ink"] .resume-prompt,
@@ -159,7 +156,7 @@
   background: #262018;
 }
 
-/* Theme switcher dots inside .reader-controls */
+/* Paper palette in reader preferences */
 .theme-swatches {
   display: inline-flex;
   align-items: center;

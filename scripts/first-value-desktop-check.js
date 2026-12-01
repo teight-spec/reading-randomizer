@@ -147,7 +147,7 @@ if (!process.versions.electron) {
           await click('[data-knowledge-action="read"]');
           await until("document.querySelector('#rereaderHits').textContent==='1 / 1'");
           assert.ok(await js("document.querySelector('#rereaderScroll').scrollTop")>2000);
-          assert.equal(await js("document.querySelector('#rereaderBody mark').textContent"),term);
+          assert.equal(await js("[...(CSS.highlights.get('suiyue-find-current') || [])][0]?.toString()"),term);
           await click("#closeRereader");
           assert.equal(await js("document.querySelector('#knowledgeSearchInput').value"),term);
           await click('[data-knowledge-action="remove-local"]');

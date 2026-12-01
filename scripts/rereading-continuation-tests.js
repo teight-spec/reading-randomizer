@@ -56,15 +56,19 @@ module.exports = function ({ test, fs, os, path, assert }) {
     const writes = [];
     const tracker = trackPlace({ scroll, delay:10_000, initial:100, readOffset:() => { measured++; return scroll.scrollTop; },
       save:async value=>{ writes.push(value); return {saved:true}; } });
-    tracker.programmatic(() => { scroll.scrollTop = 830; });
+    tracker.pause();
+    scroll.scrollTop = 830;
     scroll.dispatchEvent(new Event("scroll"));
     await tracker.flush();
     assert.equal(measured,0);
+    tracker.resume();
     for (let i=1;i<=300;i++) {scroll.scrollTop = 830 + i; scroll.dispatchEvent(new Event("scroll"));}
     assert.equal(measured,0, "hot scroll path never measures DOM geometry");
     await tracker.flush();
     assert.deepEqual(writes,[1130]);
-    tracker.programmatic(() => { scroll.scrollTop = 0; });
+    tracker.pause();
+    scroll.scrollTop = 0;
+    tracker.resume();
     await tracker.dispose();
     assert.deepEqual(writes,[1130]);
     assert.equal(codePointStart("A🌊B",2),1);

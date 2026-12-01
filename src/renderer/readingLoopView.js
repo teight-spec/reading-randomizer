@@ -100,14 +100,12 @@
     }
     invite.classList.remove("hidden");
     view.elements.article?.classList.add("hidden");
-    view.elements.controls?.classList.add("hidden");
     setNextActionsVisible(false);
   }
 
   function hideInvite() {
     view.elements.invite?.classList.add("hidden");
     view.elements.article?.classList.remove("hidden");
-    view.elements.controls?.classList.remove("hidden");
     setNextActionsVisible(true);
   }
 
@@ -117,7 +115,6 @@
     hideBookmark();
     view.elements.sessionEnd?.classList.remove("hidden");
     view.elements.article?.classList.add("hidden");
-    view.elements.controls?.classList.add("hidden");
     setNextActionsVisible(false);
   }
 
@@ -131,7 +128,6 @@
     hideCloseout();
     hideBookmark();
     view.elements.article?.classList.remove("hidden");
-    view.elements.controls?.classList.remove("hidden");
     setNextActionsVisible(true);
   }
 
@@ -150,7 +146,6 @@
     }
     card.classList.remove("hidden");
     view.elements.article?.classList.remove("hidden");
-    view.elements.controls?.classList.add("hidden");
     setNextActionsVisible(false);
   }
 
@@ -217,7 +212,7 @@
   }
 
   function evaluateCloseout() {
-    if (view.crossed) return;
+    if (view.crossed || view.options?.canRevealEnd?.() === false) return;
     const scrollElement = view.elements.scrollElement;
     const closeout = view.elements.closeout;
     if (!scrollElement || !closeout) return;
@@ -251,7 +246,7 @@
   }
 
   function maybeCross(via) {
-    if (view.crossed || !view.closeoutRevealed) return false;
+    if (view.crossed || !view.closeoutRevealed || view.options?.canInspectEnd?.(via === "advance") === false) return false;
     const scrollElement = view.elements.scrollElement;
     const closeout = view.elements.closeout;
     let shouldCross = false;
