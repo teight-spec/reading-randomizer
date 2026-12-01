@@ -63,7 +63,7 @@ async function discoverFeeds(siteUrl) {
   }
 
   const homepageAntibot = detectResponseAntiBot(homepageResponse);
-  if (homepageAntibot.status) {
+  if (homepageAntibot?.status) {
     diagnostics.antiBot = homepageAntibot;
     diagnostics.status = homepageAntibot.status;
     logFeedDiscovery("anti_bot_detected", diagnostics);
@@ -87,7 +87,7 @@ async function discoverFeeds(siteUrl) {
         timeoutMs: 12000
       });
       const responseAntiBot = detectResponseAntiBot(response);
-      if (responseAntiBot.status) {
+      if (responseAntiBot?.status) {
         diagnostics.lastFallbackError = responseAntiBot;
         diagnostics.status = responseAntiBot.status;
         logFeedDiscovery("anti_bot_detected", diagnostics);

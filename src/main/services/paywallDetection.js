@@ -59,7 +59,8 @@ function detectPaywallFromPage({ html = "", status = 200, error = null } = {}) {
     });
   }
 
-  const dual = findDualPaywallEvidence(page);
+  const $ = cheerio.load(page);
+  const dual = findDualPaywallEvidence($);
   if (dual) {
     return result({
       paywalled: true,
@@ -70,7 +71,7 @@ function detectPaywallFromPage({ html = "", status = 200, error = null } = {}) {
     });
   }
 
-  if (hasRegistrationWall(page)) {
+  if (hasRegistrationWall($)) {
     return result({
       paywalled: false,
       outcome: "unknown_failure",
@@ -80,7 +81,7 @@ function detectPaywallFromPage({ html = "", status = 200, error = null } = {}) {
     });
   }
 
-  if (hasLoginWall(page)) {
+  if (hasLoginWall($)) {
     return result({
       paywalled: false,
       outcome: "unknown_failure",
@@ -122,8 +123,12 @@ function hasCaptchaChallenge(html) {
   return /recaptcha|h-captcha|hcaptcha|cf-challenge|challenges\.cloudflare|verify you are (a )?human/i.test(html);
 }
 
-function hasLoginWall(html) {
-  const $ = cheerio.load(html);
+function asCheerio(htmlOrDoc) {
+  return typeof htmlOrDoc === "function" ? htmlOrDoc : cheerio.load(htmlOrDoc);
+}
+
+function hasLoginWall(htmlOrDoc) {
+  const $ = asCheerio(htmlOrDoc);
   const forms = $("form").toArray();
   return forms.some((form) => {
     const $form = $(form);
@@ -135,8 +140,8 @@ function hasLoginWall(html) {
   });
 }
 
-function hasRegistrationWall(html) {
-  const $ = cheerio.load(html);
+function hasRegistrationWall(htmlOrDoc) {
+  const $ = asCheerio(htmlOrDoc);
   if ($("[id*='reg-wall' i], [id*='regwall' i], [class*='reg-wall' i], [class*='regwall' i], [data-reg-wall]").length) {
     return true;
   }
@@ -146,8 +151,8 @@ function hasRegistrationWall(html) {
   return hasAccountGate && hasPasswordForm;
 }
 
-function findDualPaywallEvidence(html) {
-  const $ = cheerio.load(html);
+function findDualPaywallEvidence(htmlOrDoc) {
+  const $ = asCheerio(htmlOrDoc);
   const payment = findPaymentRequirement($);
   const blocked = findBlockedBody($);
   if (payment && blocked) {

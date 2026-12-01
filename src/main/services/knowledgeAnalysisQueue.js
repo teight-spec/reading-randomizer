@@ -7,9 +7,11 @@ class KnowledgeAnalysisQueue {
     this.interval = null;
     this.processingPromise = null;
     this.nextTimer = null;
+    this.stopped = false;
   }
 
   start() {
+    this.stopped = false;
     if (!this.interval) {
       this.interval = setInterval(() => this.wake(), this.pollIntervalMs);
     }
@@ -17,8 +19,10 @@ class KnowledgeAnalysisQueue {
   }
 
   wake(delayMs = 0) {
+    if (this.stopped) return;
     clearTimeout(this.nextTimer);
     this.nextTimer = setTimeout(() => {
+      if (this.stopped) return;
       this.processOne().catch((error) => {
         logQueue("queue_error", { error: error.message });
       });
@@ -26,6 +30,7 @@ class KnowledgeAnalysisQueue {
   }
 
   async processOne() {
+    if (this.stopped) return { processed: false, reason: "stopped" };
     if (this.processingPromise) return this.processingPromise;
     this.processingPromise = this._processOne().finally(() => {
       this.processingPromise = null;
@@ -34,13 +39,18 @@ class KnowledgeAnalysisQueue {
   }
 
   async _processOne() {
+    if (this.stopped || !this.database?.isOpen?.()) return { processed: false, reason: "stopped" };
     const apiKey = await this.settingsStore?.getGroqApiKey();
     if (!apiKey) return { processed: false, reason: "not_configured" };
+    if (this.stopped || !this.database?.isOpen?.()) return { processed: false, reason: "stopped" };
     const job = this.database.claimNextJob();
     if (!job) return { processed: false, reason: "empty" };
     logQueue("analysis_started", { jobId: job.id, articleId: job.article_id });
     try {
       const result = await this.analyzer.analyze(job);
+      if (this.stopped || !this.database?.isOpen?.()) {
+        return { processed: false, reason: "stopped", articleId: job.article_id };
+      }
       this.database.completeAnalysis(job.id, result.analysis, result.metadata);
       logQueue("analysis_succeeded", {
         jobId: job.id,
@@ -48,10 +58,12 @@ class KnowledgeAnalysisQueue {
         model: result.metadata.model,
         sampled: result.metadata.sampled
       });
-      this.wake(2500);
+      if (!this.stopped) this.wake(2500);
       return { processed: true, articleId: job.article_id };
     } catch (error) {
-      this.database.failJob(job.id, error, error.retryAfterMs || 30_000);
+      if (!this.stopped && this.database?.isOpen?.()) {
+        this.database.failJob(job.id, error, error.retryAfterMs || 30_000);
+      }
       logQueue("analysis_failed", {
         jobId: job.id,
         articleId: job.article_id,
@@ -63,6 +75,7 @@ class KnowledgeAnalysisQueue {
   }
 
   stop() {
+    this.stopped = true;
     clearInterval(this.interval);
     clearTimeout(this.nextTimer);
     this.interval = null;

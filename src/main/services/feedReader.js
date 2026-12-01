@@ -39,13 +39,23 @@ async function readFeed(feedUrl) {
     const href = node.find("link[rel='alternate']").attr("href") || node.find("link").first().attr("href");
     articles.push({
       title: cleanText(node.find("title").first().text()),
-      url: href ? new URL(href, feedUrl).toString() : "",
+      url: href ? safeResolveUrl(href, feedUrl) : "",
       publishedAt: parseDate(node.find("updated").first().text() || node.find("published").first().text()),
       source: feedUrl
     });
   });
 
   return articles;
+}
+
+function safeResolveUrl(href, baseUrl) {
+  try {
+    const resolved = new URL(href, baseUrl);
+    if (!["http:", "https:"].includes(resolved.protocol)) return "";
+    return resolved.toString();
+  } catch {
+    return "";
+  }
 }
 
 function parseDate(text) {

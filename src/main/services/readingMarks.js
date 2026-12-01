@@ -133,10 +133,18 @@
     for (const mark of marks || []) {
       const quote = normalizeQuote(mark.quote);
       if (!quote || result.includes(`data-mark-id="${escapeAttr(mark.id)}"`)) continue;
-      const at = result.indexOf(quote);
-      if (at < 0) continue;
-      const wrapped = `<mark class="reading-inline-mark" data-mark-id="${escapeAttr(mark.id)}">${quote}</mark>`;
-      result = `${result.slice(0, at)}${wrapped}${result.slice(at + quote.length)}`;
+      const parts = result.split(/(<[^>]+>)/g);
+      let replaced = false;
+      for (let index = 0; index < parts.length; index += 2) {
+        const segment = parts[index];
+        const at = segment.indexOf(quote);
+        if (at < 0) continue;
+        const wrapped = `<mark class="reading-inline-mark" data-mark-id="${escapeAttr(mark.id)}">${quote}</mark>`;
+        parts[index] = `${segment.slice(0, at)}${wrapped}${segment.slice(at + quote.length)}`;
+        replaced = true;
+        break;
+      }
+      if (replaced) result = parts.join("");
     }
     return result;
   }
@@ -159,7 +167,7 @@
 
   function cssEscape(value) {
     if (globalThis.CSS?.escape) return globalThis.CSS.escape(String(value || ""));
-    return String(value || "").replace(/"/g, "\\\"");
+    return String(value || "").replace(/["\\\]\[]/g, "\\$&");
   }
 
   function scopeForMark(articleElement, mark) {

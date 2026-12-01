@@ -345,6 +345,9 @@ const TranslationService = {
         }
 
         state.translationCache.set(key, result);
+        if (state.translationCache.size > 200) {
+          state.translationCache.delete(state.translationCache.keys().next().value);
+        }
         setTranslationState(TRANSLATION_STATES.SUCCESS, {
           event: "translate_request_success",
           source,
@@ -956,7 +959,7 @@ function renderReaderArticle(article, resume = null) {
     state.quickTranslateClosed = true;
     elements.quickTranslate.classList.add("hidden");
   }
-  const hostname = new URL(article.url).hostname.replace(/^www\./, "");
+  const hostname = hostFromUrl(article.url);
   const readingMinutes = estimateReadingMinutes(article.textContent || "");
   resetReaderScroll();
   elements.readerArticle.innerHTML = `
@@ -975,6 +978,7 @@ function renderReaderArticle(article, resume = null) {
   updateReadLaterButton();
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
+      if (state.currentArticle?.url !== article.url) return;
       restoreReadingPosition(resume);
       window.ReaderProgressTracker?.start();
       window.ReadingLoopView?.resetArticle?.({
@@ -1015,7 +1019,7 @@ function renderReaderFailure(errorMessage) {
     <div class="article-eyebrow">今日精选</div>
     <h1>${escapeHtml(state.currentArticle.title || "文章")}</h1>
     <div class="reader-meta">
-      <span>${escapeHtml(new URL(state.currentArticle.url).hostname.replace(/^www\\./, ""))}</span>
+      <span>${escapeHtml(hostFromUrl(state.currentArticle.url))}</span>
     </div>
     <p>阅读模式无法解析这篇文章。</p>
     <p>${escapeHtml(errorMessage)}</p>
@@ -1424,6 +1428,7 @@ async function handleSiteAction(button) {
   }
   if (action === "toggle") {
     const site = (await window.readerApi.listSites()).find((item) => item.id === siteId);
+    if (!site) return;
     await window.readerApi.updateSite(siteId, { paused: !site.paused });
   }
   if (action === "delete") {
@@ -1628,6 +1633,7 @@ async function handleBypassAction(button) {
   const action = button.dataset.bypassAction;
   const sources = await window.readerApi.listBypassSources();
   const source = sources.find((item) => item.id === sourceId);
+  if (!source) return;
 
   if (action === "toggle") {
     await window.readerApi.updateBypassSource(sourceId, { enabled: !source.enabled });

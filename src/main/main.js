@@ -36,9 +36,12 @@ const {
   validateBypassSource,
   validateKnowledgeFilters,
   validateKnowledgePatch,
+  validateLoopCrossPayload,
   validateOnboardingSelection,
+  validateReadingMarkPayload,
   validateReadingProgress,
   validateRendererError,
+  validateResolveBookmarkPayload,
   validateShelfItem,
   validateSitePatch,
   validateSitePayload,
@@ -547,11 +550,11 @@ function registerIpcHandlers() {
 
   handleIpc("reading:loopOpen", async () => readingLoopService.open());
   handleIpc("reading:loopSkip", async () => readingLoopService.skip());
-  handleIpc("reading:loopCross", async (_event, payload) => readingLoopService.cross(payload || {}));
+  handleIpc("reading:loopCross", async (_event, payload) => readingLoopService.cross(validateLoopCrossPayload(payload)));
   handleIpc("reading:loopAccept", async () => readingLoopService.accept());
   handleIpc("reading:loopState", async () => readingLoopService.getState());
-  handleIpc("reading:loopSaveMark", async (_event, payload) => readingLoopService.saveMark(payload || {}));
-  handleIpc("reading:loopResolveBookmark", async (_event, payload) => readingLoopService.resolveBookmark(payload || {}));
+  handleIpc("reading:loopSaveMark", async (_event, payload) => readingLoopService.saveMark(validateReadingMarkPayload(payload)));
+  handleIpc("reading:loopResolveBookmark", async (_event, payload) => readingLoopService.resolveBookmark(validateResolveBookmarkPayload(payload)));
 }
 
 function handleIpc(channel, handler) {
@@ -607,7 +610,7 @@ function installVerificationGuards(win) {
     verificationPermissionGuardInstalled = true;
     session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
       if (!verificationWebContentsIds.has(webContents?.id)) {
-        callback(true);
+        callback(false);
         return;
       }
       callback(!DENIED_VERIFICATION_PERMISSIONS.has(permission));

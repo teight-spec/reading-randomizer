@@ -117,6 +117,17 @@ function requestTextWithElectronNet(url, options = {}) {
           text: Buffer.concat(chunks).toString("utf8")
         });
       });
+      response.on("error", (error) => {
+        error.source = options.source || "unknown";
+        finish(reject, error);
+      });
+      response.on("aborted", () => {
+        const error = new Error("response aborted");
+        error.code = "ECONNRESET";
+        error.kind = "network";
+        error.source = options.source || "unknown";
+        finish(reject, error);
+      });
     });
 
     request.on("error", (error) => {
@@ -153,17 +164,19 @@ function sanitizeElectronNetHeaders(headers = {}) {
 }
 
 async function requestTextWithFetch(url, options = {}) {
+  if (options.signal?.aborted) {
+    const error = new Error("request canceled");
+    error.code = "ABORT_ERR";
+    error.kind = "canceled";
+    error.source = options.source || "unknown";
+    throw error;
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort("timeout"), options.timeoutMs || 9000);
+  const onAbort = () => controller.abort("canceled");
   if (options.signal) {
-    if (options.signal.aborted) {
-      const error = new Error("request canceled");
-      error.code = "ABORT_ERR";
-      error.kind = "canceled";
-      error.source = options.source || "unknown";
-      throw error;
-    }
-    options.signal.addEventListener("abort", () => controller.abort("canceled"), { once: true });
+    options.signal.addEventListener("abort", onAbort, { once: true });
   }
 
   try {
@@ -201,6 +214,7 @@ async function requestTextWithFetch(url, options = {}) {
     throw error;
   } finally {
     clearTimeout(timeout);
+    options.signal?.removeEventListener?.("abort", onAbort);
   }
 }
 
