@@ -92,6 +92,40 @@
     });
   }
 
+  // Export a real text caret, not the proportional charOffset used for
+  // ordinary visual scrolling. No point API or ambiguous hit: no bookmark.
+  function captureVisiblePassage(scroll, prose) {
+    if (!scroll || !prose || scroll.scrollTop <= 1) return null;
+    const doc = prose.ownerDocument, view = scroll.getBoundingClientRect();
+    if (typeof doc.caretPositionFromPoint !== "function") return null;
+    for (const paragraph of prose.querySelectorAll("p")) {
+      const box = paragraph.getBoundingClientRect();
+      if (box.bottom <= view.top + 1 || box.height <= 0) continue;
+      if (box.top >= view.bottom || !paragraph.textContent || paragraph.textContent.length > 8192) return null;
+      const walker = doc.createTreeWalker(paragraph, 4 /* SHOW_TEXT */);
+      for (let node; (node = walker.nextNode());) {
+        if (!node.data.trim()) continue;
+        const range = doc.createRange();
+        range.selectNodeContents(node);
+        const rect = Array.from(range.getClientRects()).find(r => r.width > 0 && r.height > 0 &&
+          r.bottom > view.top + 1 && r.top < view.bottom - 1 && r.right > view.left && r.left < view.right);
+        if (!rect) continue;
+        const left = Math.max(rect.left, view.left), right = Math.min(rect.right, view.right);
+        const rtl = doc.defaultView.getComputedStyle(node.parentElement).direction === "rtl";
+        const inset = Math.min(.25, (right - left) / 2);
+        const pos = doc.caretPositionFromPoint(rtl ? right - inset : left + inset,
+          (Math.max(rect.top, view.top) + Math.min(rect.bottom, view.bottom)) / 2);
+        if (pos?.offsetNode !== node || !Number.isSafeInteger(pos.offset) ||
+            pos.offset < 0 || pos.offset >= node.length) return null;
+        range.setStart(paragraph, 0);
+        range.setEnd(node, pos.offset);
+        return { passage: paragraph.textContent, within: range.toString().length };
+      }
+      return null;
+    }
+    return null;
+  }
+
   function isReaderShortcutEnabled(flags = {}) {
     return Boolean(
       flags.readerVisible &&
@@ -132,6 +166,7 @@
   return {
     captureAnchor,
     captureFromDom,
+    captureVisiblePassage,
     formatShelfTime,
     isReaderShortcutEnabled,
     isResumePromptRange,

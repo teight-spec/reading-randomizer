@@ -393,7 +393,7 @@ async function main() {
       requests.push(request.url);
       if (request.url !== "/tidal-journal") { response.writeHead(404); response.end(); return; }
       const paragraphs = Array.from({ length: 86 }, (_, i) =>
-        `<p>${i === 43 ? queuedLine : `第 ${i+1} 段记录潮汐`}，码头另一侧的灯还是亮的。我们把这一页和日期一同记下，等海风从水面吹过，再听到小船缓慢划过岸边的声音。</p>`
+        `<p>${i === 43 ? queuedLine : `第 ${i+1} 段记录潮汐`}，码头另一侧的灯还是亮的。我们把这一页和日期一同记下，等海风从水面吹过，再听到小船缓慢划过岸边的声音。${i === 31 ? "潮汐过后，岸边出现一行新的刻度。".repeat(7) : ""}</p>`
       ).join("\n");
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       response.end(`<!doctype html><head><title>${queuedTitle}</title><link rel="amphtml" href="/not-a-request"></head><body>
@@ -497,7 +497,26 @@ async function main() {
     // Archiving is a choice, not a side effect of opening/finishing/searching.
     // Keep this downloaded edition through its actual keyboard-accessible UI.
     await page.command("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await page.js("document.querySelector('#keepQueuedCopy').focus()");
+    // Independent oracle: measure individual glyph boxes at the visible top,
+    // not the proportional paragraph offset or product's caret-point helper.
+    const expectedKeepPlace = await page.js(`(() => {
+      const scroll=document.querySelector('#readerModeView'), paragraph=document.querySelectorAll('.document-prose p')[31];
+      const node=paragraph.firstChild, range=document.createRange();
+      range.selectNodeContents(node);
+      const lines=range.getClientRects(), top=scroll.getBoundingClientRect().top;
+      if(lines.length<2) throw new Error('The locator fixture should wrap');
+      scroll.scrollTo({top:scroll.scrollTop+lines[1].top-top+2,behavior:'instant'});
+      for(let i=0;i<node.length;i++) {
+        range.setStart(node,i);range.setEnd(node,i+1);
+        const box=range.getBoundingClientRect();
+        if(box.width>0 && box.bottom>top+1) return {passage:paragraph.textContent,within:i};
+      }
+      throw new Error('No visible character in the queue fixture');
+    })()`);
+    assert.ok(expectedKeepPlace.within>0);
+    await page.find("article", queuedLine);
+    await page.wait("queue find has moved to another passage before keep", currentMatch + "===" + JSON.stringify(queuedLine));
+    await page.js("document.querySelector('#keepQueuedCopy').focus({preventScroll:true})");
     assert.equal(await page.js("document.activeElement.id"), "keepQueuedCopy");
     await page.press("Enter", "Enter", 13);
     await page.wait("explicit offline keep acknowledged in the queue reader",
@@ -512,6 +531,9 @@ async function main() {
       assert.equal(kept.length, 1);
       assert.equal(kept[0].sourceUrl, link);
       assert.equal(kept[0].text, copy.readerArticle.textContent);
+      const passageStart=kept[0].text.indexOf(expectedKeepPlace.passage);
+      assert.ok(passageStart>0);
+      assert.equal(kept[0].offset, passageStart+expectedKeepPlace.within, "keep the verified line, not the temporary lookup");
       assert.equal(keptDb.db.prepare("SELECT COUNT(*) AS n FROM analysis_jobs").get().n, 0);
     } finally { keptDb.close(); }
     await new Promise((resolve, reject) => queueFixtureServer.close((error) => error ? reject(error) : resolve()));

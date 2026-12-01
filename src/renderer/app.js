@@ -452,11 +452,15 @@ async function boot() {
     capture: () => window.ReadingAnchor?.captureFromDom?.(elements.readerModeView, elements.readerArticle),
     restore: anchor => restoreReadingPosition({ anchor }, { indicate: false }),
     onStart: anchor => {
+      if (state.queuedReading) state.queuedReading.originBeforeFind = queuePassageLocator();
       clearTimeout(state.selectionTimer);
       if (!state.translatePinned) closeQuickTranslate({ explicit: false });
       window.ReaderProgressTracker?.pauseForLookup(anchor);
     },
-    onStop: keep => window.ReaderProgressTracker?.resumeAfterLookup(keep)
+    onStop: keep => {
+      if (state.queuedReading) delete state.queuedReading.originBeforeFind;
+      window.ReaderProgressTracker?.resumeAfterLookup(keep);
+    }
   });
   window.KnowledgeUI?.configure({
     onOpen: () => {
@@ -2285,19 +2289,18 @@ function setQueuedReading(reading = null) {
   keep.textContent = "收进知识库";
 }
 
+function queuePassageLocator() {
+  return window.ReadingAnchor?.captureVisiblePassage?.(elements.readerModeView,
+    elements.readerArticle.querySelector(".document-prose")) || null;
+}
+
 async function keepCurrentQueueCopy() {
   const reading = state.queuedReading, button = document.getElementById("keepQueuedCopy");
   if (!reading?.copyRevision || reading.keeping || reading.kept || !isReaderVisible()) return;
   reading.keeping = true; button.setAttribute("aria-busy", "true");
   try {
-    const snapshot = window.ReaderProgressTracker?.getProgressSnapshot(), anchor = snapshot?.anchor;
-    const paragraphs = elements.readerArticle.querySelectorAll("p");
-    let locator = null;
-    if (snapshot?.articleUrl === reading.url && anchor?.kind === "paragraph" &&
-        anchor.paragraphCount === paragraphs.length) {
-      const passage = paragraphs[anchor.paragraphIndex]?.textContent;
-      if (passage && passage.length <= 8192) locator = { passage, within: anchor.charOffset };
-    }
+    // A temporary search hit isn't where the reader stopped.
+    const locator = mainFind?.isOpen() ? reading.originBeforeFind || null : queuePassageLocator();
     const result = await window.readerApi.keepQueueCopy(reading.url, reading.copyRevision, locator);
     if (state.queuedReading !== reading) return;
     if (!result?.id) { showToast("这份离线正文已变化，请重新打开后再保存。"); return; }

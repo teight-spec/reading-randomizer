@@ -187,6 +187,48 @@ module.exports = function registerQueuedReadingTests({ test, fs, path, os, asser
     });
   });
 
+  test("legacy queue metadata cannot break the backup; no body changes, including significant whitespace", async () => {
+    const { makeBackup, parseBackup } = require("../src/main/services/portableLibrary");
+    const { createHash } = require("node:crypto");
+    await withDatabase(async db => {
+      const text = "  原文。\r\n带空白 🌊  ", revision = createHash("sha256").update(text).digest("hex");
+      const fixtures = [
+        ["\0  ", "  备用标题  ", "备用标题"], ["\0  ", "\0", "legacy.invalid"],
+        ["旧\0标题", null, "旧 标题"], ["甲".repeat(599) + "🌊尾", null, "甲".repeat(599)]
+      ];
+      for (const [n,[raw, fallback, expected]] of fixtures.entries()) {
+        const url = "https://legacy.invalid/day/" + n;
+        db.captureShelfLink({ articleUrl: url });
+        db.saveQueuedCopy(url, { site: { title: "来源" }, article: { url, title: fallback },
+          readerArticle: { url, title: raw, textContent: text, content: "<p>原文。</p>" } });
+        const kept = db.keepQueuedCopy(url, revision);
+        assert.equal(kept.created, true); assert.equal(db.getArticle(kept.id).title, expected);
+      }
+      const bundle = parseBackup(makeBackup(db.iteratePortableArticles()).bytes);
+      assert.deepEqual(bundle.entries.map(e => e.title), fixtures.map(f => f[2]));
+      assert.ok(bundle.entries.every(e => e.text === text));
+    });
+  });
+
+  test("backup preview and restore agree with keep on source and normalized paragraphs, in either order", async () => {
+    await withDatabase(async db => {
+      const savedAt="2026-01-01T00:00:00.000Z", stored="第一段。\r\n第二段。", sourceUrl="https://local.invalid/restore";
+      db.captureShelfLink({articleUrl:sourceUrl});
+      const read=await createQueuedReading({database:db, extract:async()=>({title:"原题",content:"<p>第一段。</p>",textContent:stored})}).open(sourceUrl);
+      const kept=db.keepQueuedCopy(sourceUrl,read.copyRevision,{passage:"第二段。",within:1});
+      const copy={title:"别盖原题",sourceUrl,text:stored.replaceAll("\r\n","\n"),savedAt,place:{offset:2,savedAt}};
+      const distinct={...copy,text:copy.text+"附记"};
+      const other={...copy,sourceUrl:"https://another.invalid/same-words"};
+      const batch=[copy,distinct,{...distinct,text:distinct.text.replaceAll("\n","\r")},other];
+      assert.deepEqual([db.previewPortableArticles(batch).added,db.previewPortableArticles(batch).skipped],[2,2]);
+      assert.deepEqual(db.restorePortableArticles(batch),{added:2,skipped:2});
+      assert.equal(db.getArticle(kept.id).title,"原题");
+      assert.equal(db.openSavedReread(kept.id).savedOffset, stored.indexOf("第二段。")+1);
+      assert.equal(db.openSavedReread(kept.id).text, stored);
+      assert.equal(db.countPortableArticles().ready,3);
+    });
+  });
+
   test("an oversized queue copy and capacity limit do not evict saved work", async () => {
     await withDatabase(async (db) => {
       for (let i = 0; i < 200; i++) db.captureShelfLink({ articleUrl: "https://example.invalid/notes/" + i });

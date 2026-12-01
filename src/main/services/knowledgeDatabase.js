@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { isResumePromptRange } = require("../../renderer/readingAnchor");
 const { sanitizeArticleHtml } = require("./htmlSanitizer");
+const { normalizeHttpUrl } = require("./inputValidation");
 
 const DEFAULT_CATEGORIES = [
   { slug: "world-politics", name: "国际与政治" },
@@ -737,10 +738,34 @@ class KnowledgeDatabase {
   }
 
   portabilityMatchQuery() {
-    return this.db.prepare(`
-      SELECT id FROM articles WHERE original_url = ? AND (content_hash = ? OR content_hash IS NULL)
-        AND content_text = ? LIMIT 1
-    `);
+    const exact = this.db.prepare(`SELECT id FROM articles WHERE original_url = ?
+      AND (content_hash = ? OR content_hash IS NULL) AND content_text = ? LIMIT 1`);
+    const nonUnix = this.db.prepare(`SELECT id, content_text AS text FROM articles
+      WHERE original_url = ? AND instr(content_text, char(13)) > 0 ORDER BY id`);
+    const byId = this.db.prepare("SELECT content_text AS text FROM articles WHERE id = ?");
+    // Build this small fallback index only for origins which miss an exact
+    // match; don't rescan whole libraries (or all editions per incoming row).
+    const legacyByOrigin = new Map();
+    return { get(origin, rawHash, text) {
+      let hit = exact.get(origin, rawHash, text);
+      if (hit) return hit;
+      const normalized = logicalBody(text);
+      const hash = normalized === text ? rawHash : hashText(normalized);
+      if (normalized !== text && (hit = exact.get(origin, hash, normalized))) return hit;
+      if (!legacyByOrigin.has(origin)) {
+        const candidates = new Map();
+        for (const row of nonUnix.iterate(origin)) {
+          const key = hashText(logicalBody(row.text));
+          if (!candidates.has(key)) candidates.set(key, []);
+          candidates.get(key).push(row.id);
+        }
+        legacyByOrigin.set(origin, candidates);
+      }
+      for (const id of legacyByOrigin.get(origin).get(hash) || []) {
+        if (logicalBody(byId.get(id).text) === normalized) return { id };
+      }
+      return null;
+    } };
   }
 
   previewPortableArticles(entries) {
@@ -750,7 +775,7 @@ class KnowledgeDatabase {
     let added = 0;
     for (const entry of entries) {
       const hash = hashText(entry.text);
-      const identity = JSON.stringify([entry.sourceUrl, hash]);
+      const identity = portableIdentity(entry.sourceUrl, entry.text, hash);
       if (seen.has(identity) || exists.get(entry.sourceUrl, hash, entry.text)) continue;
       seen.add(identity);
       added++;
@@ -773,9 +798,12 @@ class KnowledgeDatabase {
       `);
       let added = 0;
       const restoredAt = nowIso();
+      const seen = new Set();
       for (const entry of entries) {
         const contentHash = hashText(entry.text);
-        if (exists.get(entry.sourceUrl, contentHash, entry.text)) continue;
+        const logical = portableIdentity(entry.sourceUrl, entry.text, contentHash);
+        if (seen.has(logical) || exists.get(entry.sourceUrl, contentHash, entry.text)) continue;
+        seen.add(logical);
         const identity = hashText(JSON.stringify([entry.sourceUrl, contentHash]));
         const result = insert.run(`urn:suiyue:portable:${identity}`, entry.sourceUrl, entry.title, safeHost(entry.sourceUrl),
           entry.text, contentHash, entry.savedAt, restoredAt, restoredAt);
@@ -1156,17 +1184,15 @@ class KnowledgeDatabase {
       if (!text?.trim() || text.includes("\0") || normalizeUrl(stored.article?.url) !== canonical) return { reason: "unavailable" };
       const revision = hashText(text);
       if (revision !== expectedRevision) return { reason: "changed" };
-      const source = stored.article.url;
+      let source;
+      try { source = normalizeHttpUrl(stored.article.url); } catch { return { reason: "unavailable" }; }
+      if (Buffer.byteLength(text) > QUEUE_COPY_MAX_BYTES) return { reason: "unavailable" };
       // Ignore transport line endings only, not punctuation, whitespace in
       // prose, case or title. Keep original code units for export and offsets.
-      const logicalText = text.replace(/\r\n?/g, "\n");
-      const existing = this.portabilityMatchQuery().get(source, revision, text) ||
-        this.db.prepare(`SELECT id FROM articles WHERE original_url = ?
-          AND replace(replace(content_text, char(13)||char(10), char(10)), char(13), char(10)) = ?
-          ORDER BY id LIMIT 1`).get(source, logicalText);
+      const existing = this.portabilityMatchQuery().get(source, revision, text);
       if (existing) return { id: existing.id, created: false };
       const id = "urn:suiyue:portable:" + hashText(JSON.stringify([source, revision]));
-      const saved = nowIso(), title = article.title || stored.article.title || safeHost(source);
+      const saved = nowIso(), title = portableQueueTitle(article.title, stored.article.title, safeHost(source));
       const insert = this.db.prepare(`INSERT INTO articles
         (canonical_url, original_url, title, site_title, site_domain, author, published_at,
          content_text, content_hash, completed_at, created_at, updated_at, knowledge_status)
@@ -1563,6 +1589,17 @@ function detectLanguage(text) {
   return chinese / Math.max(text.length, 1) > 0.15 ? "zh" : "en";
 }
 
+// Old queue records predate the current picker validation; a single malformed
+// headline must never make an otherwise sound library unexportable.
+function portableQueueTitle(...choices) {
+  for (const raw of choices) {
+    if (typeof raw !== "string") continue;
+    const title = raw.replace(/\0/g, " ").trim().slice(0, 600).replace(/[\uD800-\uDBFF]$/u, "").trimEnd();
+    if (title) return title;
+  }
+  return "未命名文章";
+}
+
 // A percentage, repeated text or a changed paragraph does not establish a
 // character position in the full offline text. No guess in those cases.
 function confirmedQueueOffset(text, locator) {
@@ -1575,6 +1612,12 @@ function confirmedQueueOffset(text, locator) {
   if (!offset || offset >= text.length ||
       (/[\uD800-\uDBFF]/.test(text[offset - 1]) && /[\uDC00-\uDFFF]/.test(text[offset]))) return null;
   return offset;
+}
+
+function logicalBody(text) { return text.replace(/\r\n?/g, "\n"); }
+function portableIdentity(origin, text, rawHash) {
+  const normalized = logicalBody(text);
+  return JSON.stringify([origin, normalized === text ? rawHash : hashText(normalized)]);
 }
 
 function hashText(text) {
