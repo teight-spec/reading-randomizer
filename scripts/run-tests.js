@@ -207,7 +207,7 @@ test("KnowledgeDatabase records progress without treating thresholds as finished
     readArticles: [{ articleUrl: "https://old.example/read" }]
   }), "utf8");
   const database = new KnowledgeDatabase(dir);
-  assert.deepEqual(database.getStats(), { total: 0, analyzed: 0, pending: 0 });
+  assert.deepEqual(database.getStats(), { total: 0, analyzed: 0, pending: 0, localImports: 0 });
   assert.deepEqual(
     database.db.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version),
     [1, 2, 3]

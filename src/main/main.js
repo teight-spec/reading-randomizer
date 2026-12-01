@@ -37,6 +37,7 @@ const {
   validateBypassSource,
   validateKnowledgeFilters,
   validateKnowledgePatch,
+  validateLocalArticle,
   validateLoopCrossPayload,
   validateOnboardingSelection,
   validateReadingMarkPayload,
@@ -383,6 +384,11 @@ function registerIpcHandlers() {
     return knowledgeDatabase.listCategories();
   });
 
+  handleIpc("knowledge:saveLocalArticle", async (_event, payload) =>
+    knowledgeDatabase.saveLocalArticle(validateLocalArticle(payload)));
+  handleIpc("knowledge:removeLocalArticle", async (_event, id) =>
+    knowledgeDatabase.removeLocalArticle(positiveInteger(id, "Article ID")));
+
   handleIpc("knowledge:stats", async () => {
     return knowledgeDatabase.getStats();
   });
@@ -469,9 +475,13 @@ function registerIpcHandlers() {
 
   handleIpc("onboarding:state", async () => {
     const state = await siteStore.getOnboardingState();
+    const hasArchive = knowledgeDatabase.getStats().total > 0;
+    return { ...state, show: state.show && !hasArchive, hasArchive };
+  });
+
+  handleIpc("onboarding:bookmarkFolders", async () => {
     const folders = await siteStore.listBookmarkFolders();
     return {
-      ...state,
       chromeAvailable: folders.available === true,
       chromeMessage: folders.message || "",
       folders: publicFolderTree(folders.folders || [])

@@ -85,6 +85,19 @@ function validateKnowledgeFilters(value) {
   };
 }
 
+function validateLocalArticle(value) {
+  const payload = objectValue(value, "Local article");
+  const body = typeof payload.text === "string" ? payload.text.replace(/\r\n?/g, "\n").trim() : "";
+  if (!body || body.length > 200_000 || body.includes("\0")) throw new Error("Invalid local article text");
+  const title = boundedString(payload.title, { label: "Article title", maxLength: 160 });
+  const source = boundedString(payload.sourceUrl, { label: "Article source", maxLength: 2000 });
+  return {
+    text: body,
+    title: title || Array.from(body.split("\n", 1)[0].trim()).slice(0, 85).join(""),
+    sourceUrl: source ? normalizeHttpUrl(source, { label: "Article source" }) : ""
+  };
+}
+
 function validateRereadPlace(value) {
   const payload = objectValue(value, "Reread position");
   const revision = boundedString(payload.revision, { label: "Snapshot revision", maxLength: 64, required: true });
@@ -377,6 +390,7 @@ module.exports = {
   validateBypassSource,
   validateKnowledgeFilters,
   validateKnowledgePatch,
+  validateLocalArticle,
   validateLoopCrossPayload,
   validateOnboardingSelection,
   validateReadingAnchor,

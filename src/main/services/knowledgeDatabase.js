@@ -538,6 +538,8 @@ class KnowledgeDatabase {
   }
 
   enqueueAnalysis(articleId) {
+    const row = this.db.prepare("SELECT knowledge_status FROM articles WHERE id = ?").get(articleId);
+    if (!row || row.knowledge_status === "local_only") return false;
     const timestamp = nowIso();
     this.db.prepare(`
       INSERT INTO analysis_jobs(article_id, status, attempts, created_at, updated_at)
@@ -558,7 +560,7 @@ class KnowledgeDatabase {
                a.site_title, a.published_at
         FROM analysis_jobs j
         JOIN articles a ON a.id = j.article_id
-        WHERE j.status IN ('pending', 'failed')
+        WHERE j.status IN ('pending', 'failed') AND a.knowledge_status <> 'local_only'
           AND j.attempts < 3
           AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= ?)
         ORDER BY j.created_at ASC
@@ -667,11 +669,35 @@ class KnowledgeDatabase {
   }
 
   retryArticle(articleId) {
-    const article = this.db.prepare("SELECT id, content_text FROM articles WHERE id = ?").get(articleId);
+    const article = this.db.prepare("SELECT id, content_text, knowledge_status FROM articles WHERE id = ?").get(articleId);
     if (!article) throw new Error("Knowledge article not found");
+    if (article.knowledge_status === "local_only") throw new Error("This import is local only");
     if (!article.content_text) throw new Error("Article content is unavailable");
     this.enqueueAnalysis(Number(article.id));
     return true;
+  }
+
+  saveLocalArticle({ title, text, sourceUrl = "" }) {
+    const hash = hashText(text);
+    // Source links are attribution, not identity or a retrieval job. The same
+    // private text is idempotent and never replaces another library item.
+    const id = `urn:suiyue:local:${hash}`;
+    const addedAt = nowIso();
+    return this.transaction(() => {
+      const insert = this.db.prepare(`
+        INSERT INTO articles (canonical_url, original_url, title, site_title, site_domain,
+                              content_text, content_hash, completed_at, created_at, updated_at, knowledge_status)
+        VALUES (?, ?, ?, '本地导入', ?, ?, ?, ?, ?, ?, 'local_only')
+        ON CONFLICT(canonical_url) DO NOTHING
+      `).run(id, sourceUrl, title, sourceUrl ? new URL(sourceUrl).hostname : "", text, hash, addedAt, addedAt, addedAt);
+      const article = this.db.prepare("SELECT id, title FROM articles WHERE canonical_url = ?").get(id);
+      return { id: article.id, title: article.title, created: insert.changes > 0 };
+    });
+  }
+
+  removeLocalArticle(id) {
+    const result = this.db.prepare("DELETE FROM articles WHERE id = ? AND knowledge_status = 'local_only'").run(id);
+    return result.changes > 0;
   }
 
   // Legacy callers (diagnostics, exports) may still request offset pages.
@@ -890,13 +916,15 @@ class KnowledgeDatabase {
     const totals = this.db.prepare(`
       SELECT COUNT(*) AS total,
              SUM(CASE WHEN knowledge_status = 'analyzed' THEN 1 ELSE 0 END) AS analyzed,
+             SUM(CASE WHEN knowledge_status = 'local_only' THEN 1 ELSE 0 END) AS localImports,
              SUM(CASE WHEN knowledge_status IN ('pending_analysis', 'analysis_failed') THEN 1 ELSE 0 END) AS pending
       FROM articles
     `).get();
     return {
       total: Number(totals.total || 0),
       analyzed: Number(totals.analyzed || 0),
-      pending: Number(totals.pending || 0)
+      pending: Number(totals.pending || 0),
+      localImports: Number(totals.localImports || 0)
     };
   }
 
@@ -930,6 +958,7 @@ class KnowledgeDatabase {
       LEFT JOIN summaries s ON s.article_id = a.id
       LEFT JOIN article_categories ac ON ac.article_id = a.id AND ac.is_primary = 1
       LEFT JOIN categories c ON c.id = ac.category_id
+      WHERE a.knowledge_status <> 'local_only'
       ORDER BY a.completed_at DESC, a.id DESC
     `).all().map((row) => ({
       id: Number(row.id),
