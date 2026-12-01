@@ -80,7 +80,11 @@ const required = [
   "src/renderer/readingAnchor.js",
   "src/renderer/onboardingSelection.js",
   "src/main/data/recommendedSourcePacks.json",
-  "src/main/services/sourcePacks.js"
+  "src/main/services/sourcePacks.js",
+  "src/main/services/readingInsights.js",
+  "src/renderer/quoteCardStudio.js",
+  "src/renderer/voiceReader.js",
+  "src/renderer/consumer-studio.css"
 ];
 
 let ok = true;

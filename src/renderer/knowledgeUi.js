@@ -66,6 +66,32 @@
       this.elements.view.classList.add("hidden"); this.elements.reader.classList.remove("hidden"); this.elements.button.classList.remove("active");
       state.options?.onClose?.();
     },
+    async openArticleInRereader(articleId, highlightQuery = "") {
+      const targetId = Number(articleId);
+      if (!Number.isSafeInteger(targetId) || targetId <= 0) return false;
+      await this.open();
+      await this.select(targetId);
+      const a = state.article;
+      if (!a || Number(a.id) !== targetId) return false;
+      const text = await window.readerApi.getLibraryText(targetId);
+      if (!text) {
+        state.options?.setStatus?.("本地没有保存这篇的正文。");
+        return false;
+      }
+      const e = this.elements;
+      state.listScroll = e.list.scrollTop;
+      e.source.textContent = [a.siteTitle || a.siteDomain, "本地存档"].filter(Boolean).join(" / ");
+      e.title.textContent = a.title;
+      e.locator.textContent = a.title;
+      e.local.hidden = false;
+      e.view.classList.add("is-rereading");
+      state.rereader = window.LocalRereader.mount(e.body, text);
+      e.find.value = String(highlightQuery || "").trim().slice(0, 60);
+      e.scroll.scrollTop = 0;
+      e.scroll.focus({ preventScroll: true });
+      this.updateHits(state.rereader.find(e.find.value));
+      return true;
+    },
     invalidate() {
       ++state.listEpoch; ++state.selectionEpoch; state.more=false;
       state.before=null; state.article=null;

@@ -24,6 +24,7 @@ const { GroqAnalyzer } = require("./services/groqAnalyzer");
 const { KnowledgeAnalysisQueue } = require("./services/knowledgeAnalysisQueue");
 const { RuntimeDiagnosticsStore } = require("./services/runtimeDiagnosticsStore");
 const { ReadingLoopService } = require("./services/readingLoopService");
+const { ReadingInsightsService } = require("./services/readingInsights");
 const { closeKnowledgeOnQuit } = require("./services/closeKnowledgeOnQuit");
 const { setBrowserDiagnosticRecorder } = require("./services/browserExtractionController");
 const {
@@ -42,6 +43,7 @@ const {
   validateReadingProgress,
   validateRendererError,
   validateResolveBookmarkPayload,
+  validateReviewFeedbackPayload,
   validateShelfItem,
   validateSitePatch,
   validateSitePayload,
@@ -82,6 +84,7 @@ let networkDiagnostics;
 let siteHealthStore;
 let knowledgeDatabase;
 let readingLoopService;
+let readingInsightsService;
 let secureSettingsStore;
 let knowledgeAnalysisQueue;
 let runtimeDiagnosticsStore;
@@ -165,6 +168,12 @@ app.whenReady().then(() => {
     knowledgeDatabase,
     extractReaderArticle,
     siteStore
+  });
+  readingInsightsService = new ReadingInsightsService({
+    userDataPath: app.getPath("userData"),
+    knowledgeDatabase,
+    readingLoopStore: readingLoopService.store,
+    historyStore
   });
   installRequestBlocker(session.defaultSession);
   networkDiagnostics = installNetworkDiagnostics({
@@ -555,6 +564,8 @@ function registerIpcHandlers() {
   handleIpc("reading:loopState", async () => readingLoopService.getState());
   handleIpc("reading:loopSaveMark", async (_event, payload) => readingLoopService.saveMark(validateReadingMarkPayload(payload)));
   handleIpc("reading:loopResolveBookmark", async (_event, payload) => readingLoopService.resolveBookmark(validateResolveBookmarkPayload(payload)));
+  handleIpc("reading:getInsights", async () => readingInsightsService.getInsights());
+  handleIpc("reading:submitReviewFeedback", async (_event, payload) => readingInsightsService.submitReviewFeedback(validateReviewFeedbackPayload(payload)));
 }
 
 function handleIpc(channel, handler) {
