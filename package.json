@@ -17,10 +17,10 @@
     "test:local-reader-continuation": "node scripts/reread-continuation-check.js",
     "test:consumer-desktop": "electron scripts/consumer-desktop-check.js",
     "test:first-value-desktop": "node scripts/first-value-desktop-check.js",
-    "pack:mac": "electron-builder --mac dir --publish never",
-    "dist:mac": "electron-builder --mac dmg zip --publish never",
+    "pack:mac": "node scripts/build-macos.js dir",
+    "dist:mac": "node scripts/build-macos.js installer",
+    "test:packaged-macos": "node scripts/packaged-macos-check.js",
     "launcher:mac": "node scripts/create-mac-launcher.js",
-    "postinstall": "node scripts/ensure-suiyue-electron-bundle.js",
     "audit:library": "electron scripts/audit-library.js",
     "health:report": "electron scripts/health-report.js",
     "health:runtime": "node scripts/runtime-health-report.js"
@@ -51,20 +51,7 @@
       "category": "public.app-category.education",
       "icon": "assets/app-icon.icns",
       "hardenedRuntime": true,
-      "gatekeeperAssess": false,
-      "target": [
-        "dmg",
-        "zip"
-      ]
-    },
-    "dmg": {
-      "title": "随阅 ${version}"
-    },
-    "artifactName": "reading-randomizer-${version}-${arch}.${ext}",
-    "publish": {
-      "provider": "github",
-      "owner": "teight-spec",
-      "repo": "reading-randomizer"
+      "gatekeeperAssess": false
     }
   }
 }

@@ -12,12 +12,12 @@
 - 可选启用远程划词翻译；默认关闭，启用前会显示数据去向说明。
 - 提供站点健康、缓存使用、运行错误和提取质量诊断。
 
-## 本地运行
+## 从源码开发
 
-需要 macOS 和 Node.js 22.12 或更新版本。
+建议使用 macOS 和 Node.js 24 LTS（与 CI 一致）。
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -34,21 +34,24 @@ npm audit
 npm run health:runtime
 ```
 
-## 打包
+## macOS 安装与发布状态
 
-生成未签名的 macOS `.app` 目录：
+**目前没有可向公众分发的签名、公证安装包。** 下列命令给维护者验证，生成本地签名的 macOS `.app`，不是公开下载。打开验证过的 `.app` 本身不需要 Node 或 npm；Node 只用于构建和运行测试。不要关闭 Gatekeeper。
 
 ```bash
+npm ci
 npm run pack:mac
+npm run test:packaged-macos
 ```
 
-生成 DMG 和 ZIP：
+安装格式验收（按本机 CPU 架构构建）：
 
 ```bash
 npm run dist:mac
+npm run test:packaged-macos -- dist/reading-randomizer-0.1.0-arm64.dmg
 ```
 
-公开分发前仍需配置 Apple Developer ID 签名与 notarization。仓库中的 `build-macos.yml` 可手动生成未签名测试包；`ci.yml` 会在每次提交和拉取请求中执行 smoke check、回归测试和依赖审计。
+Intel Mac 用文件名中的 `x64`。`dist:mac` 用系统工具构建 DMG 和 ZIP，包里有标准的「应用程序」拖放入口。`ci.yml` 在提交和拉取请求中构建实际应用并从临时资料目录启动；`build-macos.yml` 仅手动验证安装格式，不上传安装文件。公开发行前仍要完成 Developer ID 签名、Apple 公证、干净 Mac 安装及升级验证。本版本不会联网检查更新，也不提供自动安装更新。见[发布验收说明](docs/MAC_RELEASE_READINESS.md)。
 
 ## 数据与隐私
 

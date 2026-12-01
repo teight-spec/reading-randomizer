@@ -1,0 +1,298 @@
+// Exercise the actual app bundle, not `electron .`. DevTools uses inherited pipes only, not a listening port.
+const assert = require("node:assert/strict");
+const { execFileSync, spawn } = require("node:child_process");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { once } = require("node:events");
+const { setTimeout: sleep } = require("node:timers/promises");
+const { DatabaseSync } = require("node:sqlite");
+const { SiteStore } = require("../src/main/services/siteStore");
+const manifest = require("../package.json");
+
+const title = "盐渍海风与站台";
+const phrase = "青石标记 Φ-773";
+const body = [title, ...Array.from({ length: 45 }, (_, index) =>
+  `第 ${index + 1} 段。这是合成正文。列车停在海边，站台上没有人说话。读者只能听见信号机和皮鞋声。`),
+  `在这里找得到独一份的 ${phrase}，这是可离线回看的文字。`].join("\n\n");
+
+async function until(label, condition, limit = 16_000) {
+  const start = Date.now();
+  for (;;) {
+    const value = await condition();
+    if (value) return value;
+    if (Date.now() - start > limit) throw new Error(`Timed out: ${label}`);
+    await sleep(75);
+  }
+}
+
+function mac(command, args) {
+  return execFileSync(`/usr/bin/${command}`, args, { encoding: "utf8", timeout: 60_000 }).trim();
+}
+
+function startApp(executable, profile, fixture, { cdp = true } = {}) {
+  const args = [`--user-data-dir=${profile}`, "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND"];
+  if (cdp) args.push("--remote-debugging-pipe");
+  const child = spawn(executable, args, {
+    cwd: fixture.root,
+    env: { PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8", HOME: fixture.home, CFFIXED_USER_HOME: fixture.home,
+      TMPDIR: fixture.tmp, READER_DISABLE_BACKGROUND_WARMUP: "1" },
+    stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"]
+  });
+  let logs = "", buffer = "", nextId = 0;
+  const pending = new Map();
+  function append(value) { logs = (logs + value).slice(-64_000); }
+  child.stdout.setEncoding("utf8").on("data", append);
+  child.stderr.setEncoding("utf8").on("data", append);
+  const done = once(child, "exit").then(([code, signal]) => ({ code, signal }));
+  // Observe even if process creation fails before the first check awaits it.
+  done.catch(() => {});
+  function rejectPending(error) {
+    for (const entry of pending.values()) entry.reject(error);
+    pending.clear();
+  }
+  child.on("exit", () => rejectPending(new Error("Bundled app exited")));
+  child.on("error", rejectPending);
+  child.stdio[3].on("error", rejectPending);
+  child.stdio[4].on("error", rejectPending);
+  child.stdio[4].setEncoding("utf8").on("data", (chunk) => {
+    buffer += chunk;
+    let end;
+    while ((end = buffer.indexOf("\0")) >= 0) {
+      const message = JSON.parse(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+      const entry = pending.get(message.id);
+      if (!entry) continue;
+      pending.delete(message.id);
+      if (message.error) entry.reject(new Error(message.error.message));
+      else entry.resolve(message.result);
+    }
+  });
+  function call(method, params = {}, sessionId) {
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Bundled app quit before ${method}`);
+    const id = ++nextId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`No response to ${method}`));
+      }, 8_000);
+      pending.set(id, {
+        resolve: (value) => { clearTimeout(timer); resolve(value); },
+        reject: (error) => { clearTimeout(timer); reject(error); }
+      });
+      child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
+    });
+  }
+  return { child, done, call, logs: () => logs };
+}
+
+async function quit(app, graceful = true) {
+  if (app.child.exitCode !== null || app.child.signalCode !== null) return app.done;
+  app.child.kill("SIGTERM");
+  let timedOut = false;
+  const timeout = setTimeout(() => { timedOut = true; app.child.kill("SIGKILL"); }, 6_000);
+  try {
+    const result = await app.done;
+    if (graceful) assert.ok(!timedOut && result.code === 0, `Failed to quit normally: ${JSON.stringify(result)}`);
+    return result;
+  } finally { clearTimeout(timeout); }
+}
+
+const pages = async (app) => (await app.call("Target.getTargets")).targetInfos.filter(({ type, url }) =>
+  type === "page" && url.includes("/app.asar/src/renderer/index.html"));
+
+async function connect(app) {
+  const page = await until("main window from packaged app.asar", async () => (await pages(app))[0]);
+  const { sessionId } = await app.call("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+  const command = (method, params) => app.call(method, params, sessionId);
+  const js = async (expression) => {
+    const result = await command("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+    return result.result.value;
+  };
+  const wait = (label, expression, timeout) => until(label, () => js(expression), timeout);
+  const click = (selector) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const press = async (key, code, windowsVirtualKeyCode) => {
+    const nativeVirtualKeyCode = { Enter: 36, Tab: 48, Escape: 53 }[key];
+    const event = { key, code, windowsVirtualKeyCode, nativeVirtualKeyCode };
+    await command("Input.dispatchKeyEvent", { type: "keyDown", ...event, ...(key === "Enter" ? { text: "\r", unmodifiedText: "\r" } : {}) });
+    await command("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  };
+  await wait("bundled renderer and sandboxed preload", "document.readyState === 'complete' && !!window.readerApi");
+  return { command, js, wait, click, press, page };
+}
+
+async function waitExit(app, label, limit = 7_000) {
+  let timer;
+  try {
+    return await Promise.race([app.done, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timed out: ${label}`)), limit);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+async function main() {
+  assert.equal(process.platform, "darwin", "The release gate requires macOS.");
+  const arch = process.arch === "arm64" ? "mac-arm64" : "mac";
+  const supplied = path.resolve(process.argv[2] || path.join("dist", arch, `${manifest.productName}.app`));
+  assert.ok(/\.(app|dmg)$/.test(supplied), "Pass a local .app or .dmg to npm run test:packaged-macos.");
+  // Make the macOS singleton socket paths short even when the runner's TMPDIR is very long.
+  const root = await fs.mkdtemp("/tmp/suiyue-native-release-");
+  const fixture = { root, home: path.join(root, "empty-home"), tmp: path.join(root, "tmp") };
+  const profile = path.join(root, "data"), temporaryApps = path.join(root, "Applications copy");
+  const applications = new Set();
+  let stage = "preflight", mount = null;
+  try {
+    await Promise.all([fixture.home, fixture.tmp, profile, temporaryApps].map((folder) => fs.mkdir(folder, { mode: 0o700 })));
+    let source = supplied;
+    if (supplied.endsWith(".dmg")) {
+      const mountPoint = path.join(root, "Mounted Installer");
+      await fs.mkdir(mountPoint);
+      mac("hdiutil", ["verify", supplied]);
+      mac("hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mountPoint, supplied]);
+      mount = mountPoint;
+      assert.equal(await fs.readlink(path.join(mount, "Applications")), "/Applications");
+      source = path.join(mount, `${manifest.productName}.app`);
+    }
+
+    stage = "mount/copy, identity and signatures";
+    let appPath = path.join(temporaryApps, `${manifest.productName}.app`);
+    mac("ditto", [source, appPath]);
+    if (mount) { mac("hdiutil", ["detach", mount]); mount = null; }
+    mac("codesign", ["--verify", "--deep", "--strict", appPath]);
+    const info = path.join(appPath, "Contents", "Info.plist");
+    const readPlist = (key) => mac("plutil", ["-extract", key, "raw", info]);
+    assert.equal(readPlist("CFBundleIdentifier"), manifest.build.appId);
+    assert.equal(readPlist("CFBundleShortVersionString"), manifest.version);
+    const executableName = readPlist("CFBundleExecutable");
+    assert.equal(executableName, manifest.productName);
+    const bundleBinary = () => path.join(appPath, "Contents", "MacOS", executableName);
+    await fs.access(path.join(appPath, "Contents", "Resources", "app.asar"));
+    assert.equal(await fs.stat(path.join(appPath, "Contents", "Resources", "app-update.yml")).catch(() => null), null);
+
+    function open(directory = profile, options) {
+      const entry = startApp(bundleBinary(), directory, fixture, options);
+      applications.add(entry);
+      return entry;
+    }
+    stage = "clean first launch and explicit offline save";
+    const first = open();
+    let page = await connect(first);
+    await page.wait("welcome without account, settings, or network", "!document.querySelector('#onboardingView').classList.contains('hidden')");
+    assert.ok(!first.logs().includes('"channel":"knowledge:settings"'), "Do not probe secure storage in first-run UI");
+    assert.ok(await page.js("!document.querySelector('#drawer').open && document.documentElement.scrollWidth <= innerWidth"));
+    await page.click('#onboardingStepWelcome [data-local-intake="compose"]');
+    await page.js(`document.querySelector('#localIntakeText').value=${JSON.stringify(body)}`);
+    await page.click('#localIntakeForm button[type="submit"]');
+    await page.wait("local preview", "!document.querySelector('#localIntakePreview').hidden");
+    assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 0);
+    await page.click("#localIntakeKeep");
+    await page.wait("save confirmed", "!document.querySelector('#localIntakeSaved').hidden");
+    await page.click("#localIntakeSaved");
+    await page.wait("offline text opened", `document.querySelector('#rereaderTitle').textContent === ${JSON.stringify(title)}`);
+
+    stage = "keyboard navigation and single-owner persistence";
+    await page.command("Emulation.setFocusEmulationEnabled", { enabled: true });
+    assert.equal(await page.js("document.querySelector('#sourceManagerButton').focus(); document.activeElement.id"), "sourceManagerButton");
+    await page.press("Enter", "Enter", 13);
+    await page.wait("settings focus", "document.querySelector('#drawer').open && document.activeElement.id === 'drawerTitle'");
+    const ax = await page.command("Accessibility.getFullAXTree");
+    assert.ok(ax.nodes.some(({ role, name, ignored }) => !ignored && role?.value === "dialog" && name?.value === "设置"));
+    const reached = new Set();
+    for (let i = 0; i < 12; i++) {
+      await page.press("Tab", "Tab", 9);
+      const focus = await page.js(`(() => {
+        const active = document.activeElement;
+        return { inDialog: document.querySelector('#drawer').contains(active), name: active.id || active.getAttribute('aria-label') || active.tagName };
+      })()`);
+      assert.equal(focus.inDialog, true, `Tab escaped settings to ${focus.name}`);
+      reached.add(focus.name);
+    }
+    assert.ok(reached.has("墨夜主题") && reached.has("增大字号") && reached.has("closeDrawerButton"), [...reached].join(", "));
+    await page.press("Escape", "Escape", 27);
+    await page.wait("settings returned focus to opener", "!document.querySelector('#drawer').open && document.activeElement.id === 'sourceManagerButton'");
+    const secondSameProfile = open(profile, { cdp: false });
+    assert.deepEqual(await waitExit(secondSameProfile, "same profile's duplicate launch forwards activation"), { code: 0, signal: null });
+    assert.equal((await pages(first)).length, 1);
+
+    stage = "normal window close flushes pending preferences and reopens";
+    await page.click("#sourceManagerButton");
+    await page.js(`(() => {
+      const drawer = document.querySelector('#drawer');
+      for (const selector of ['[data-reader-step="font-plus"]', '[data-reader-step="width-plus"]', '[data-theme-choice="ink"]']) drawer.querySelector(selector).click();
+      drawer.close();
+      window.close();
+    })()`);
+    await until("window closes normally", async () => (await pages(first)).length === 0);
+    const settingsFile = path.join(profile, "secure-settings.json");
+    const resultingSettings = await until("queued reader preferences are durable after close", async () => {
+      const contents = await fs.readFile(settingsFile, "utf8").catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+        return "";
+      });
+      const parsed = contents && JSON.parse(contents);
+      return parsed?.readerTheme === "ink" && parsed;
+    });
+    assert.deepEqual([resultingSettings.readerFontSize, resultingSettings.readerWidth, resultingSettings.readerTheme, resultingSettings.translationConsent], [21, 800, "ink", false]);
+    const reopen = open(profile, { cdp: false });
+    assert.deepEqual(await waitExit(reopen, "dock reopen returns to the same running process"), { code: 0, signal: null });
+    page = await connect(first);
+    await page.wait("reopened window sees the saved entry", "!document.querySelector('#knowledgeView').classList.contains('hidden') && !!document.querySelector('[data-knowledge-id]')");
+    assert.equal(await page.js("document.documentElement.dataset.theme"), "ink");
+    await quit(first);
+
+    stage = "move installed app and recover a saved article without network";
+    const moved = path.join(root, "Replacement location", `${manifest.productName}.app`);
+    await fs.mkdir(path.dirname(moved));
+    await fs.rename(appPath, moved);
+    appPath = moved;
+    await new SiteStore(profile).addSite({ title: "离线测试源", url: "https://release-fixture.invalid/" });
+    const migrated = open();
+    page = await connect(migrated);
+    await page.command("Network.enable");
+    await page.command("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+    await page.wait("offline source fallback leaves a route to saved work", "!!document.querySelector('.empty-state [data-next-reading-action=\"open-knowledge\"]')", 40_000);
+    assert.equal(await page.js("navigator.onLine"), false);
+    await page.click('.empty-state [data-next-reading-action="open-knowledge"]');
+    await page.wait("knowledge search receives focus", "document.activeElement.id === 'knowledgeSearchInput'");
+    await page.js(`(() => { const input = document.querySelector('#knowledgeSearchInput'); input.value = ${JSON.stringify(phrase)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await page.wait("find the exact stored text", `document.querySelector('.knowledge-match mark')?.textContent === ${JSON.stringify(phrase)}`);
+    await page.click('[data-knowledge-action="read"]');
+    await page.wait("exact hit opens in the mounted copy", `document.querySelector('#rereaderBody mark')?.textContent === ${JSON.stringify(phrase)}`);
+    assert.equal(await page.js("getComputedStyle(document.querySelector('#rereaderBody')).fontSize"), "21px");
+    assert.equal(await page.js("document.documentElement.dataset.theme"), "ink");
+    assert.equal(await page.js("performance.getEntriesByType('resource').filter(({ name }) => /^https?:/.test(name)).length"), 0);
+    await quit(migrated);
+    const db = new DatabaseSync(path.join(profile, "reading-knowledge.db"), { readOnly: true });
+    try {
+      assert.equal(db.prepare("SELECT count(*) AS n FROM articles WHERE knowledge_status = 'local_only'").get().n, 1);
+      assert.equal(db.prepare("SELECT count(*) AS n FROM analysis_jobs").get().n, 0);
+    } finally { db.close(); }
+
+    stage = "unreadable database preserves data and uses native failure path";
+    const broken = path.join(root, "synthetic-damaged-profile");
+    await fs.mkdir(broken, { mode: 0o700 });
+    const syntheticCorruption = Buffer.from("Known synthetic damaged database, never replace it");
+    const damagedDb = path.join(broken, "reading-knowledge.db");
+    await fs.writeFile(damagedDb, syntheticCorruption, { mode: 0o600 });
+    const damaged = open(broken, { cdp: false });
+    await until("startup fails explicitly rather than initializing an empty library", () => damaged.logs().includes('"event":"main_startup_failed"'));
+    assert.deepEqual(await fs.readFile(damagedDb), syntheticCorruption);
+    await quit(damaged, false);
+
+    console.log(JSON.stringify({ gate: "packaged-macos", format: supplied.endsWith(".dmg") ? "disk-image" : "app-bundle",
+      macos: mac("sw_vers", ["-productVersion"]), arch: process.arch, appVersion: manifest.version, codesign: "strict-verified",
+      separateInstallLocation: true, firstLaunch: true, keyboardSettings: true, sameProfileSingleOwner: true,
+      saveOnWindowClose: true, reopenFromDuplicate: true, preferencesAfterMove: true, offlineExactTextRecovery: true,
+      externalRendererResources: 0, analysisJobs: 0, damagedDatabasePreserved: true }, null, 2));
+  } catch (error) {
+    for (const app of [...applications].slice(-2)) console.error(app.logs().slice(-4000));
+    throw new Error(`${stage}: ${error.message}`, { cause: error });
+  } finally {
+    for (const app of applications) await quit(app, false).catch(() => {});
+    // Never recursively remove a mounted disk image. Attempt to detach it before cleaning private fixture files.
+    if (mount) mac("hdiutil", ["detach", mount]);
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1; });

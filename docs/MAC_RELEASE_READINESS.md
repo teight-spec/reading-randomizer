@@ -18,3 +18,11 @@
 | 分发和更新 | 构建、测试和公开发布分开。开发者 ID 签名并公证前不对外提供安装下载，不关闭或绕过 Gatekeeper。发布更新前单独验签、断网及升级测试。 |
 
 参考：[Apple Developer ID](https://developer.apple.com/developer-id/)、[Apple 公证文档](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)、[Electron 单实例 API](https://www.electronjs.org/docs/latest/api/app/#apprequestsingleinstancelockadditionaldata)、[Electron 更新 API](https://www.electronjs.org/docs/latest/api/auto-updater)。
+
+## 复现与边界
+
+- `npm ci && npm run verify && npm run pack:mac && npm run test:packaged-macos` 用的是真实 `app.asar`。测试只向自建临时资料目录写入，不访问读者文件、真实来源和 API，也不会启动或停止其他随阅实例。同一套验收可对 `dist:mac` 生成的 DMG 运行，从只读挂载复制后离线启动。
+- 本机离线构建可指定和锁文件、Electron 官方校验表匹配的 `SUIYUE_ELECTRON_ZIP`，用 `SUIYUE_BUILD_DIR` 选独立输出位置。`npm ci` 固定依赖版本；这不声称安装包逐字节可复现，应用签名与文件元数据不在此保证内。
+- 知识库打不开时，不会重置或清空，就地提示退出或定位资料。能打开知识库但偏好文件读不出时，使用临时默认设置并保留原文件，绝不自动把损坏文件覆盖为空配置。此版本没有自动修复数据文件。
+- 纸色、字号、版心在本机一并保存并应用于网页阅读和本地全文。正常关窗和退出前会提交仍在等待的读者设置；系统强制退出、磁盘错误和卷分离不是成功保存的保证。
+- 请勿把临时下载验证等同于公众安装：还需授权使用 Developer ID 公证，真实下载后通过 Gatekeeper，在干净机器上测试 macOS 支持范围、Intel、VoiceOver、升级及回滚。尚未审核真实凭据从以前的开发应用迁移至未来不同证书的发行版；不能把普通阅读偏好验收当成 Keychain 迁移证明。尚未发布或接通更新渠道。

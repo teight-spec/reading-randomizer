@@ -8,6 +8,8 @@ const required = [
   "scripts/probe-reader.js",
   "scripts/probe-translation.js",
   "scripts/create-mac-launcher.js",
+  "scripts/build-macos.js",
+  "scripts/packaged-macos-check.js",
   "src/main/main.js",
   "src/main/services/bookmarks.js",
   "src/main/services/historyStore.js",

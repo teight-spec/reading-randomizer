@@ -37,12 +37,11 @@ Key boundaries:
 
 Startup:
 
-1. Electron main initializes stores and diagnostics.
+1. Electron takes one ownership lock per local data directory before opening stores. On a startup failure it reports locally and lets the user locate the data without replacing it.
 2. IPC handlers are registered through the shared wrapper in `main.js`.
-3. Article prefetching starts.
-4. Renderer loads local HTML under CSP.
-5. Renderer calls `reading:next`.
-6. Main returns a cached or newly prepared article.
+3. Renderer loads local HTML under CSP without probing the Keychain for AI settings.
+4. Configured sources can prefetch. First launch without sources can open the original sample or capture a local text instead.
+5. Discovery uses a cached or newly prepared article when available, or offers a route back to local knowledge on failure.
 
 All IPC calls now emit:
 
@@ -143,6 +142,8 @@ Optional diagnostics:
 npm run health:runtime
 npm run health:report
 ```
+
+The [macOS release gate](MAC_RELEASE_READINESS.md) also builds and launches the production bundle. It does not upload, notarize or publish an installer.
 
 The test suite includes fixture-based parser regression tests for:
 
