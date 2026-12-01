@@ -548,8 +548,14 @@ function bindEvents() {
   document.addEventListener("keyup", handleReaderSelectionEvent);
   document.addEventListener("pointerup", handleReaderSelectionEvent);
   elements.drawer?.addEventListener("close", () => {
+    if (elements.drawer.open) return;
     const target = state.drawerOpener;
     state.drawerOpener = null;
+    const focused = document.activeElement;
+    // Chromium may already have restored focus, or the reader may have
+    // opened Find by the time the native close event is dispatched.
+    if (focused && focused !== document.body && focused !== document.documentElement &&
+        !elements.drawer.contains(focused)) return;
     if (target?.isConnected && target.getClientRects().length) target.focus();
   });
   elements.searchInput.addEventListener("input", renderLibraryView);
