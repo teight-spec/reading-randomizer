@@ -1,3 +1,5 @@
+const { createHash } = require("node:crypto");
+const snapshotRevision = text => createHash("sha256").update(text).digest("hex");
 const { sanitizeArticleHtml } = require("./htmlSanitizer");
 const clip = (value, count) => typeof value === "string" ? value.trim().slice(0, count) : "";
 
@@ -12,7 +14,7 @@ function createQueuedReading({ database, cache, extract }) {
     if (stored) {
       try { database.touchRecent({ ...item, ...resume }); }
       catch { /* A full disk must not prevent an offline read. */ }
-      return { ...stored, resume, offlineCopy: true };
+      return { ...stored, resume, offlineCopy: true, copyRevision: snapshotRevision(stored.readerArticle.textContent) };
     }
 
     // The downloaded snapshot owns this queue entry and its reading place. A
@@ -39,7 +41,7 @@ function createQueuedReading({ database, cache, extract }) {
       catch { /* A read can still succeed when the disk is not writable. */ }
       try { database.touchRecent({ ...item, articleTitle, ...resume }); }
       catch { /* Do not hide the fetched article on a recent-list write failure. */ }
-      return { ...data, resume, offlineCopy: copy.saved };
+      return { ...data, resume, offlineCopy: copy.saved, copyRevision: copy.saved ? snapshotRevision(textContent) : null };
     } catch {
       return { reason: "unavailable" };
     }

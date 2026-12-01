@@ -1146,6 +1146,41 @@ class KnowledgeDatabase {
     } catch { return null; }
   }
 
+  // Keep what was opened, never the URL's newest library entry. The renderer
+  // supplies only a revision and a small locator; the body is read locally.
+  keepQueuedCopy(articleUrl, expectedRevision, locator = null) {
+    const canonical = normalizeUrl(articleUrl);
+    return this.transaction(() => {
+      const stored = canonical && this.getQueuedCopy(canonical);
+      const article = stored?.readerArticle, text = article?.textContent;
+      if (!text?.trim() || text.includes("\0") || normalizeUrl(stored.article?.url) !== canonical) return { reason: "unavailable" };
+      const revision = hashText(text);
+      if (revision !== expectedRevision) return { reason: "changed" };
+      const source = stored.article.url;
+      // Ignore transport line endings only, not punctuation, whitespace in
+      // prose, case or title. Keep original code units for export and offsets.
+      const logicalText = text.replace(/\r\n?/g, "\n");
+      const existing = this.portabilityMatchQuery().get(source, revision, text) ||
+        this.db.prepare(`SELECT id FROM articles WHERE original_url = ?
+          AND replace(replace(content_text, char(13)||char(10), char(10)), char(13), char(10)) = ?
+          ORDER BY id LIMIT 1`).get(source, logicalText);
+      if (existing) return { id: existing.id, created: false };
+      const id = "urn:suiyue:portable:" + hashText(JSON.stringify([source, revision]));
+      const saved = nowIso(), title = article.title || stored.article.title || safeHost(source);
+      const insert = this.db.prepare(`INSERT INTO articles
+        (canonical_url, original_url, title, site_title, site_domain, author, published_at,
+         content_text, content_hash, completed_at, created_at, updated_at, knowledge_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local_only')`).run(
+        id, source, title, stored.site?.title || safeHost(source), safeHost(source),
+        article.byline || null, validDate(article.publishedAt), text, revision, saved, saved, saved);
+      const offset = confirmedQueueOffset(text, locator);
+      if (offset !== null) this.db.prepare(`INSERT INTO reread_places
+        (article_id, revision, text_offset, updated_at) VALUES (?, ?, ?, ?)`)
+        .run(insert.lastInsertRowid, revision, offset, saved);
+      return { id: Number(insert.lastInsertRowid), created: true, placeKept: offset !== null };
+    });
+  }
+
   saveQueuedCopy(articleUrl, data) {
     const canonical = normalizeUrl(articleUrl);
     if (!canonical || !data?.readerArticle?.content || !data.readerArticle.textContent) return { saved: false };
@@ -1526,6 +1561,20 @@ function detectLanguage(text) {
   if (!text) return null;
   const chinese = (text.match(/[\u3400-\u9fff]/g) || []).length;
   return chinese / Math.max(text.length, 1) > 0.15 ? "zh" : "en";
+}
+
+// A percentage, repeated text or a changed paragraph does not establish a
+// character position in the full offline text. No guess in those cases.
+function confirmedQueueOffset(text, locator) {
+  if (typeof locator?.passage !== "string" || !locator.passage.trim() ||
+      locator.passage.length > 8192 || !Number.isSafeInteger(locator.within) ||
+      locator.within < 0 || locator.within >= locator.passage.length) return null;
+  const first = text.indexOf(locator.passage);
+  if (first < 0 || text.indexOf(locator.passage, first + 1) !== -1) return null;
+  const offset = first + locator.within;
+  if (!offset || offset >= text.length ||
+      (/[\uD800-\uDBFF]/.test(text[offset - 1]) && /[\uDC00-\uDFFF]/.test(text[offset]))) return null;
+  return offset;
 }
 
 function hashText(text) {

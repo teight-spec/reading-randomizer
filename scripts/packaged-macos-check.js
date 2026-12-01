@@ -494,7 +494,26 @@ async function main() {
     assert.deepEqual(requests, ["/tidal-journal"]);
     assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 0);
     assert.equal(await page.js("window.readerApi.getResumeOffer()"), null);
+    // Archiving is a choice, not a side effect of opening/finishing/searching.
+    // Keep this downloaded edition through its actual keyboard-accessible UI.
+    await page.command("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await page.js("document.querySelector('#keepQueuedCopy').focus()");
+    assert.equal(await page.js("document.activeElement.id"), "keepQueuedCopy");
+    await page.press("Enter", "Enter", 13);
+    await page.wait("explicit offline keep acknowledged in the queue reader",
+      "document.querySelector('#keepQueuedCopy').getAttribute('aria-disabled')==='true' && document.body.classList.contains('is-queued-reading')");
+    assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 1);
+    assert.equal(await page.js("window.readerApi.getResumeOffer()"), null);
+    assert.deepEqual(requests, ["/tidal-journal"], "keeping the copy never refetches");
     await quit(queueAgain);
+    const keptDb = new KnowledgeDatabase(queueProfile);
+    try {
+      const copy = keptDb.getQueuedCopy(link), kept = [...keptDb.iteratePortableArticles()];
+      assert.equal(kept.length, 1);
+      assert.equal(kept[0].sourceUrl, link);
+      assert.equal(kept[0].text, copy.readerArticle.textContent);
+      assert.equal(keptDb.db.prepare("SELECT COUNT(*) AS n FROM analysis_jobs").get().n, 0);
+    } finally { keptDb.close(); }
     await new Promise((resolve, reject) => queueFixtureServer.close((error) => error ? reject(error) : resolve()));
     queueFixtureServer = null;
 
@@ -633,7 +652,7 @@ async function main() {
       portability: { fileExported: true, filePickerIntoCleanApp: true, invalidFileRejected: true, cancelDidNotWrite: true,
         findOriginalOffline: true, samePosition: true, duplicateDoesNotWrite: true, manualNativeSaveDialog: false },
       intentionalQueue: { captureNoRequests: true, exactFirstGet: requests.length, inlineOfflineFailure: true,
-        persistedOfflineResume: true, didNotFinishDailyReading: true, firstOpenMs, offlineResumeMs } }, null, 2));
+        persistedOfflineResume: true, explicitPortableKeep: true, didNotFinishDailyReading: true, firstOpenMs, offlineResumeMs } }, null, 2));
   } catch (error) {
     for (const app of [...applications].slice(-2)) console.error(app.logs().slice(-4000));
     throw new Error(`${stage}: ${error.message}`, { cause: error });

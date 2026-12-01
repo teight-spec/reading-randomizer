@@ -110,6 +110,83 @@ module.exports = function registerQueuedReadingTests({ test, fs, path, os, asser
     });
   });
 
+  test("explicit keep preserves a downloaded edition, its source and a confirmed position across portable backup", async () => {
+    const { makeBackup, parseBackup } = require("../src/main/services/portableLibrary");
+    await withDatabase(async db => {
+      const source = "https://paper.invalid/essay", text = "第一段。\r\n🌊站台回忆。\r\n句尾。";
+      const old = "更早的一版。\n独立段落。", title = "海岸信";
+      db.captureShelfLink({ articleUrl: source, articleTitle: title });
+      let gets = 0;
+      const reader = createQueuedReading({ database: db, extract: async () => {
+        gets++;
+        return { title, byline: "林", content: "<p>第一段。</p><p>🌊站台回忆。</p><p>句尾。</p>", textContent: text };
+      } });
+      assert.equal(db.keepQueuedCopy(source, "0".repeat(64)).reason, "unavailable");
+      const read = await reader.open(source);
+      assert.equal(gets, 1);
+      assert.deepEqual([...db.iteratePortableArticles()], [], "opening alone doesn't collect or complete it");
+      const oldId = db.saveLocalArticle({ title: "旧版", text: old, sourceUrl: source }).id;
+      const older = db.openSavedReread(oldId);
+      assert.equal(db.saveRereadPlace(oldId, { revision: older.revision, offset: 4 }).saved, true);
+      assert.equal(db.keepQueuedCopy(source, "0".repeat(64)).reason, "changed");
+      assert.equal(db.getStats().total, 1);
+      const kept = db.keepQueuedCopy(source, read.copyRevision, { passage: "🌊站台回忆。", within: 2 });
+      assert.notEqual(kept.id, oldId); assert.equal(kept.created, true); assert.equal(kept.placeKept, true);
+      const asKept = db.openSavedReread(kept.id);
+      assert.equal(asKept.text, text); assert.equal(asKept.savedOffset, text.indexOf("站台"));
+      assert.equal(db.saveRereadPlace(kept.id, { revision: asKept.revision, offset: 2 }).saved, true);
+      assert.deepEqual(db.keepQueuedCopy(source, read.copyRevision, { passage: "句尾。", within: 1 }),
+        { id: kept.id, created: false }, "keeping twice never rewinds an independent reread");
+      assert.equal(db.openSavedReread(oldId).savedOffset, 4);
+      assert.equal(db.openSavedReread(kept.id).savedOffset, 2);
+      assert.equal(db.getArticle(kept.id).author, "林");
+      assert.equal(db.db.prepare("SELECT COUNT(*) AS n FROM analysis_jobs").get().n, 0);
+      assert.equal(db.getResumeOffer(), null);
+      assert.equal(gets, 1);
+      const bundle = makeBackup(db.iteratePortableArticles());
+      const entries = parseBackup(bundle.bytes).entries;
+      assert.equal(entries.length, 2);
+      assert.ok(entries.every(row => row.sourceUrl === source));
+      await withDatabase(async restored => {
+        assert.equal(restored.restorePortableArticles(entries).added, 2);
+        const pair = [...restored.iteratePortableArticles()].map(x => [x.text, x.offset]);
+        assert.deepEqual(new Map(pair), new Map([[old,4],[text,2]]));
+      });
+    });
+  });
+
+  test("keep compares both origin and line-ending-normalized text without inventing places", async () => {
+    await withDatabase(async db => {
+      const chapter = "一\r\n回看。\r\n回看。\r\n🌊纸灯。";
+      const assertNoPlace = async (source, locator) => {
+        db.captureShelfLink({ articleUrl: source });
+        const read = await createQueuedReading({ database: db, extract: async () =>
+          ({ title: "纸灯", content: "<p>回看。</p>", textContent: chapter }) }).open(source);
+        const result = db.keepQueuedCopy(source, read.copyRevision, locator);
+        assert.equal(result.created, true);
+        assert.equal(result.placeKept, false);
+        assert.equal(db.openSavedReread(result.id).savedOffset, null);
+      };
+      const base = "https://paper.invalid/day/";
+      await assertNoPlace(base+"repeat", { passage: "回看。", within: 1 });
+      await assertNoPlace(base+"unmatched", { passage: "不存在", within: 1 });
+      await assertNoPlace(base+"percent", { progressPercent: 77 });
+      await assertNoPlace(base+"surrogate", { passage: "🌊纸灯。", within: 1 });
+      await assertNoPlace(base+"out", { passage: "🌊纸灯。", within: 99 });
+      assert.equal(db.countPortableArticles().ready, 5, "identical words from different sources are distinct");
+      const source = base+"same";
+      db.captureShelfLink({ articleUrl: source });
+      const read = await createQueuedReading({ database: db, extract: async () =>
+        ({ title: "新标题", content: "<p>回看。</p>", textContent: chapter }) }).open(source);
+      const imported = db.saveLocalArticle({ title: "相同正文", text: chapter.replaceAll("\r\n", "\n"), sourceUrl: source });
+      assert.deepEqual(db.keepQueuedCopy(source, read.copyRevision, { passage: "🌊纸灯。", within: 2 }),
+        { id: imported.id, created: false });
+      assert.equal(db.getArticle(imported.id).title, "相同正文");
+      assert.equal(db.openSavedReread(imported.id).savedOffset, null);
+      assert.equal(db.countPortableArticles().ready, 6);
+    });
+  });
+
   test("an oversized queue copy and capacity limit do not evict saved work", async () => {
     await withDatabase(async (db) => {
       for (let i = 0; i < 200; i++) db.captureShelfLink({ articleUrl: "https://example.invalid/notes/" + i });

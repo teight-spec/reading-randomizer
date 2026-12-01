@@ -6,6 +6,7 @@ const api = {
   saveReadingProgress: (payload) => ipcRenderer.invoke("reading:progress", payload),
   saveForLater: (payload) => ipcRenderer.invoke("reading:saveLater", payload),
   captureQueueLink: (payload) => ipcRenderer.invoke("reading:captureQueueLink", payload),
+  keepQueueCopy: (url, revision, locator) => ipcRenderer.invoke("reading:keepQueueCopy", url, revision, locator),
   openQueueItem: (url, offline) => ipcRenderer.invoke("reading:openQueueItem", url, offline),
   restoreReadLater: (payload) => ipcRenderer.invoke("reading:restoreLater", payload),
   removeShelfItem: (kind, url) => ipcRenderer.invoke("reading:removeShelf", kind, url),

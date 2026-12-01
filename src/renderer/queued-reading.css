@@ -15,3 +15,8 @@ body.is-queued-reading #issueNumber { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .reader-mode { scroll-behavior: auto; }
 }
+
+#keepQueuedCopy[hidden],
+.main-workspace:not(:has(#readerModeView:not(.hidden) #readerArticle:not(.hidden) .document-prose)) #keepQueuedCopy {
+  display: none;
+}

@@ -364,6 +364,11 @@ function registerIpcHandlers() {
     return knowledgeDatabase.captureShelfLink({ articleUrl, articleTitle });
   });
 
+  handleIpc("reading:keepQueueCopy", (_event, url, revision, locator) => {
+    const source = normalizeHttpUrl(url, { label: "Article link" });
+    if (typeof revision !== "string" || !/^[0-9a-f]{64}$/.test(revision)) return { reason: "changed" };
+    return knowledgeDatabase.keepQueuedCopy(source, revision, locator);
+  });
   handleIpc("reading:openQueueItem", async (_event, url, offline) =>
     queuedReading.open(normalizeHttpUrl(url, { label: "Article link" }), { offline: offline === true }));
 

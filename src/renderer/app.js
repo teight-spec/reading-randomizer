@@ -574,6 +574,7 @@ function handleDocumentClick(event) {
     return;
   }
 
+  if (button.id === "keepQueuedCopy") { runAction("reading:keepQueueCopy", keepCurrentQueueCopy); return; }
   if (button === elements.nextButton) runAction("reading:skip", requestLoopSkip);
   if (button === elements.saveAndNextButton) runAction("reading:saveAndSkip", saveCurrentAndSkip);
   if (button === elements.readLaterButton) runAction("reading:saveLater", toggleReadLater);
@@ -2277,6 +2278,38 @@ function setQueuedReading(reading = null) {
   document.body.classList.toggle("is-queued-reading", Boolean(reading));
   const back = document.getElementById("returnFromQueued");
   if (back) back.hidden = !reading;
+  const keep = document.getElementById("keepQueuedCopy");
+  keep.hidden = !reading?.copyRevision;
+  keep.removeAttribute("aria-disabled");
+  keep.removeAttribute("aria-busy");
+  keep.textContent = "收进知识库";
+}
+
+async function keepCurrentQueueCopy() {
+  const reading = state.queuedReading, button = document.getElementById("keepQueuedCopy");
+  if (!reading?.copyRevision || reading.keeping || reading.kept || !isReaderVisible()) return;
+  reading.keeping = true; button.setAttribute("aria-busy", "true");
+  try {
+    const snapshot = window.ReaderProgressTracker?.getProgressSnapshot(), anchor = snapshot?.anchor;
+    const paragraphs = elements.readerArticle.querySelectorAll("p");
+    let locator = null;
+    if (snapshot?.articleUrl === reading.url && anchor?.kind === "paragraph" &&
+        anchor.paragraphCount === paragraphs.length) {
+      const passage = paragraphs[anchor.paragraphIndex]?.textContent;
+      if (passage && passage.length <= 8192) locator = { passage, within: anchor.charOffset };
+    }
+    const result = await window.readerApi.keepQueueCopy(reading.url, reading.copyRevision, locator);
+    if (state.queuedReading !== reading) return;
+    if (!result?.id) { showToast("这份离线正文已变化，请重新打开后再保存。"); return; }
+    reading.kept = true;
+    button.textContent = "已收进知识库";
+    button.setAttribute("aria-disabled", "true");
+    showToast(result.created ? "这份正文已收进知识库，可随备份带走。" : "这份正文已在知识库，重读位置未变。");
+    await refreshIssueNumber();
+  } finally {
+    reading.keeping = false;
+    if (state.queuedReading === reading) button.removeAttribute("aria-busy");
+  }
 }
 
 async function returnToQueue(reading = state.queuedReading) {
@@ -2340,7 +2373,7 @@ async function openQueueArticle(url) {
   await window.ReaderProgressTracker?.stop();
   if (!current()) return;
   dismissResumePrompt();
-  setQueuedReading(reading);
+  setQueuedReading({ ...reading, copyRevision: result.copyRevision });
   state.currentSite = result.site;
   state.currentArticle = result.article;
   state.currentArticleSource = "queued";

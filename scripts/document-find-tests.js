@@ -84,7 +84,7 @@ module.exports = function ({ test, fs, path, assert }) {
     const site = { id: "site", title: "fixture", url: "https://fixture.invalid/", domain: "fixture.invalid" };
     w.readerApi = {
       getSiteTree: async () => [], listBypassSources: async () => [],
-      getReaderPreferences: async () => ({}),
+      getReaderSettings: async () => ({}),
       openReadingLoop: async () => ({ mode: "resume", site, article,
         readerArticle: { ...article, textContent: "早潮和晚潮。", content: "<p>早潮和晚潮。</p>" } }),
       inspectArticle: () => { inspectStarted = true; return inspection; }
