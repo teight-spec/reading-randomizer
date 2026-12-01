@@ -73,6 +73,7 @@ const required = [
   "src/renderer/app.js",
   "src/renderer/readingTracker.js",
   "src/renderer/knowledgeUi.js",
+  "src/renderer/localRereader.js",
   "src/renderer/runtimeReporter.js",
   "src/renderer/styles.css",
   "src/renderer/refined.css",

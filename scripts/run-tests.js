@@ -1641,12 +1641,20 @@ require("./reading-marks-tests")({ test, fs, path, assert, os });
 require("./ensure-suiyue-electron-bundle-tests")({ test, fs, path, assert, os });
 require("./settings-and-next-reading-tests")({ test, fs, path, assert, os });
 require("./reliability-batch2-tests")({ test, fs, path, assert, os });
+require("./local-rereading-ui-tests")({test,fs,path,assert,os});
 require("./local-rereading-tests")({test,fs,path,assert,os});
 require("./reliability-fix-tests")({ test, fs, path, assert, os });
 
 (async () => {
   for (const item of tests) {
-    await item.fn();
+    // A suspended Promise alone does not keep Node alive. Do not silently
+    // report success when an IPC/race regression leaves a test hanging.
+    let timeout;
+    try {
+      await Promise.race([Promise.resolve().then(item.fn), new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("Test timed out: " + item.name)), 90_000);
+      })]);
+    } finally { clearTimeout(timeout); }
     console.log(`ok - ${item.name}`);
   }
   console.log(`${tests.length} tests passed`);

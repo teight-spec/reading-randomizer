@@ -207,7 +207,7 @@
             <button id="closeKnowledgeButton" class="ghost">返回阅读</button>
           </header>
           <div class="knowledge-filters">
-            <input id="knowledgeSearchInput" placeholder="搜索标题、摘要、标签和文章内容">
+            <input id="knowledgeSearchInput" type="search" maxlength="500" aria-label="搜索知识库" placeholder="搜索标题、来源、标签或正文">
             <select id="knowledgeCategoryFilter" aria-label="按分类筛选">
               <option value="">全部分类</option>
             </select>
@@ -228,6 +228,25 @@
               </div>
             </article>
           </div>
+          <section id="knowledgeRereader" class="local-reader" aria-label="本地全文" hidden>
+            <header class="local-reader-tools">
+              <button class="ghost" id="closeRereader">← 返回知识库</button>
+              <div class="local-reader-find">
+                <input id="rereaderFind" type="search" maxlength="500" aria-label="在本文中查找" placeholder="在本文中查找">
+                <small id="rereaderHits" role="status"></small>
+                <button class="ghost" id="rereaderPrev" aria-label="上一处匹配">↑</button>
+                <button class="ghost" id="rereaderNext" aria-label="下一处匹配">↓</button>
+              </div>
+            </header>
+            <div class="local-reader-scroll" id="rereaderScroll" tabindex="0" aria-label="已保存的正文">
+              <article class="local-reader-paper">
+                <span class="eyebrow" id="rereaderSource"></span>
+                <h2 id="rereaderTitle"></h2>
+                <div id="rereaderBody" class="local-reader-prose"></div>
+                <footer>全文完</footer>
+              </article>
+            </div>
+          </section>
         </section>
 
         <aside id="quickTranslate" class="quick-translate hidden">
@@ -347,6 +366,7 @@
   <script src="./runtimeReporter.js"></script>
   <script src="./readingTracker.js"></script>
   <script src="./knowledgeCopy.js"></script>
+  <script src="./localRereader.js"></script>
   <script src="./knowledgeUi.js"></script>
   <script src="./readingLoopView.js"></script>
   <script src="./nextReadingSession.js"></script>

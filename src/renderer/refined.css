@@ -1733,3 +1733,24 @@ pre {
   background: transparent;
   border-color: var(--line);
 }
+
+/* The local reader replaces the library pane without disturbing list position. */
+.knowledge-view.is-rereading { display:flex; flex-direction:column; min-height:0; }
+.knowledge-view.is-rereading > :is(.knowledge-header,.knowledge-filters,.knowledge-layout) { display:none; }
+.local-reader[hidden] { display:none; }
+.local-reader { flex:1; min-height:0; display:flex; flex-direction:column; }
+.local-reader-tools { display:flex; justify-content:space-between; align-items:center; gap:.8rem; padding-bottom:1rem; border-bottom:1px solid var(--line); }
+.local-reader-find { display:flex; align-items:center; gap:.38rem; min-width:0; }
+.local-reader-find input { min-width:6rem; width:clamp(7rem,16vw,15rem); }
+.local-reader-find small { white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--muted); }
+.local-reader-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
+.local-reader-paper { width:min(100%,65ch); padding:clamp(1.5rem,4vw,3rem) 1rem; margin:auto; }
+.local-reader-paper h2 { font-family:"Songti SC","STSong",Georgia,serif; font-size:clamp(1.6rem,3.5vw,2.4rem); line-height:1.35; margin:.6em 0 1.2em; }
+.local-reader-prose { font-family:"Songti SC","Noto Serif CJK SC",Georgia,serif; font-size:18px; line-height:1.9; overflow-wrap:anywhere; }
+.local-reader-prose p { margin:0 0 1em; white-space:pre-wrap; }
+.local-reader-prose mark { color:var(--text-strong); background:color-mix(in srgb,var(--accent) 24%,var(--surface)); border-bottom:2px solid var(--accent); }
+.local-reader-paper footer { border-top:1px solid var(--line); padding-top:1rem; margin-top:2rem; color:var(--muted); font-size:.8rem; }
+.knowledge-match { font-size:.8rem; line-height:1.5; color:var(--text); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.knowledge-match b { font-size:.72rem; color:var(--accent); margin-right:.45rem; }
+.knowledge-more { margin:.5rem auto; flex-shrink:0; }
+.knowledge-row { flex-shrink:0; }
