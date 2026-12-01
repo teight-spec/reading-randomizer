@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="./consumer-studio.css">
   <link rel="stylesheet" href="./local-intake.css">
   <link rel="stylesheet" href="./portable-library.css">
+  <link rel="stylesheet" href="./queued-reading.css">
 </head>
 <body>
   <main class="reader-app">
@@ -68,6 +69,7 @@
           </div>
         </div>
         <nav class="toolbar" aria-label="文章操作">
+          <button class="ghost" id="returnFromQueued" data-shelf-return="true" type="button" hidden>返回稍后读</button>
           <button id="listenButton" class="ghost" type="button" aria-pressed="false" title="随耳伴读：本地语音朗读">听这篇</button>
           <button id="quoteCardButton" class="ghost" type="button" title="金句海报工坊">制卡</button>
           <button id="zenModeButton" class="ghost" type="button" aria-pressed="false" title="专注沉浸模式 (快捷键 F)">专注</button>
@@ -78,7 +80,7 @@
 
       <section class="content-shell">
         <section class="reading-stage">
-        <article id="readerModeView" class="reader-mode">
+        <article id="readerModeView" class="reader-mode" tabindex="-1">
           <div id="resumePrompt" class="resume-prompt hidden">
             <div class="resume-prompt-copy">
               <p id="resumePromptText"></p>
@@ -161,6 +163,7 @@
                 <button id="onboardingStartButton" class="ghost" type="button">导入 Chrome 书签…</button>
                 <button id="onboardingPacksButton" class="ghost" type="button">选择推荐来源</button>
                 <button data-library-backup="restore" class="ghost" type="button" aria-haspopup="dialog">恢复备份…</button>
+                <button data-queue-capture="true" class="ghost" type="button" aria-haspopup="dialog">留一个链接…</button>
                 <button id="onboardingSkipButton" class="ghost" type="button">稍后再说</button>
               </div>
             </section>
@@ -193,17 +196,19 @@
           <header class="library-header">
             <div>
               <span class="eyebrow">阅读清单</span>
-              <h1 id="shelfHeading">稍后读</h1>
+              <h1 id="shelfHeading" tabindex="-1">稍后读</h1>
               <p id="shelfStats">把想留着的文章放在这里。</p>
             </div>
             <div class="library-header-actions">
-              <button id="closeShelfButton" class="ghost" type="button">返回阅读</button>
+              <button data-queue-capture="true" type="button" title="添加链接（⌘⇧L）" aria-haspopup="dialog" aria-keyshortcuts="Meta+Shift+L">添加链接</button>
+              <button id="closeShelfButton" class="ghost" type="button">返回今日一篇</button>
             </div>
           </header>
-          <div class="shelf-tabs" role="tablist">
-            <button id="shelfLaterTab" class="shelf-tab active" type="button" data-shelf-tab="later">稍后读</button>
-            <button id="shelfRecentTab" class="shelf-tab" type="button" data-shelf-tab="recent">最近阅读</button>
+          <div class="shelf-tabs" role="group" aria-label="阅读清单视图">
+            <button id="shelfLaterTab" class="shelf-tab active" type="button" data-shelf-tab="later" aria-pressed="true">稍后读</button>
+            <button id="shelfRecentTab" class="shelf-tab" type="button" data-shelf-tab="recent" aria-pressed="false">最近阅读</button>
           </div>
+          <p id="shelfFeedback" class="shelf-feedback" role="status"></p>
           <div id="shelfList" class="shelf-list"></div>
         </section>
 
@@ -394,6 +399,23 @@
           </footer>
         </section>
       </div>
+    </dialog>
+
+    <dialog id="queueCaptureDialog" class="backup-dialog queue-capture" aria-labelledby="queueCaptureHeading">
+      <header class="backup-head">
+        <span>稍后读</span>
+        <button id="queueCaptureClose" class="ghost" type="button">关闭</button>
+      </header>
+      <h2 id="queueCaptureHeading">留一个链接</h2>
+      <form id="queueCaptureForm">
+        <label for="queueCaptureUrl">文章链接</label>
+        <input id="queueCaptureUrl" type="url" maxlength="4096" required autocomplete="off" spellcheck="false" placeholder="https://…">
+        <label for="queueCaptureTitle">给它起个名字（可选）</label>
+        <input id="queueCaptureTitle" type="text" maxlength="160" autocomplete="off">
+        <p class="backup-note">只保存链接。等你打开时，才会读取网页。</p>
+        <p id="queueCaptureError" class="backup-message" role="alert"></p>
+        <button id="queueCaptureSubmit" type="submit">存到稍后读</button>
+      </form>
     </dialog>
 
     <dialog id="libraryBackupDialog" class="backup-dialog" aria-labelledby="backupHeading">
@@ -623,6 +645,7 @@
   <script src="./starterEssay.js"></script>
   <script src="./localIntake.js"></script>
   <script src="./portableLibrary.js"></script>
+  <script src="./queuedReading.js"></script>
   <script src="./knowledgeUi.js"></script>
   <script src="./readingLoopView.js"></script>
   <script src="./nextReadingSession.js"></script>

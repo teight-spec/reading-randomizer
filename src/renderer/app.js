@@ -48,6 +48,10 @@ const state = {
   busy: false,
   shelf: { later: [], recent: [] },
   shelfTab: "later",
+  shelfOpenGeneration: 0,
+  shelfPendingUrl: "",
+  shelfProblem: null,
+  queuedReading: null,
   savedLaterUrls: new Set(),
   onboarding: null,
   onboardingStep: 1,
@@ -83,6 +87,7 @@ const elements = {
   shelfHeading: document.querySelector("#shelfHeading"),
   shelfStats: document.querySelector("#shelfStats"),
   shelfList: document.querySelector("#shelfList"),
+  shelfFeedback: document.querySelector("#shelfFeedback"),
   closeShelfButton: document.querySelector("#closeShelfButton"),
   onboardingView: document.querySelector("#onboardingView"),
   resumePrompt: document.querySelector("#resumePrompt"),
@@ -470,6 +475,7 @@ async function boot() {
       document.getElementById("knowledgeSearchInput")?.focus();
     }
   });
+  window.QueueCapture?.configure({ onSaved: showCapturedLink, notify: showToast });
   window.QuoteCardStudio?.configure?.({ onStatus: showToast });
   window.VoiceReader?.configure?.({
     getArticleElement: () => elements.readerArticle,
@@ -486,6 +492,12 @@ async function boot() {
   await refreshShelf();
   refreshInsights().catch(() => {});
   const onboarding = await window.readerApi.getOnboardingState?.();
+  if (onboarding?.siteCount === 0 && state.shelf.later.length && !window.QueueCapture?.isOpen?.() &&
+      !window.KnowledgeUI?.isOpen?.() && !isLibraryOpen() && !isInsightsOpen() &&
+      !window.LocalIntake?.isOpen?.() && !window.LibraryBackup?.isOpen?.() && !elements.drawer?.open) {
+    await openShelfView();
+    return;
+  }
   if (onboarding?.show) {
     showOnboarding(onboarding, "first-run");
     return;
@@ -544,13 +556,15 @@ function handleDocumentClick(event) {
   if (button === elements.nextButton) runAction("reading:skip", requestLoopSkip);
   if (button === elements.saveAndNextButton) runAction("reading:saveAndSkip", saveCurrentAndSkip);
   if (button === elements.readLaterButton) runAction("reading:saveLater", toggleReadLater);
-  if (button === elements.todayButton) showReader();
+  if (button === elements.todayButton) runAction("reading:today", returnToToday);
   if (button === elements.libraryButton) runAction("library:open", openLibraryView);
   if (button === elements.closeLibraryButton) showReader();
   if (button === elements.libraryManageButton) openDrawer("sources", button);
   if (button === elements.knowledgeButton) runAction("knowledge:toggle", toggleKnowledgeView);
   if (button === elements.shelfButton) runAction("shelf:open", openShelfView);
-  if (button === elements.closeShelfButton) showReader();
+  if (button === elements.closeShelfButton) runAction("reading:today", returnToToday);
+  if (button.dataset.shelfReturn) runAction("shelf:back", returnToQueue);
+  if (button.dataset.queueCapture) window.QueueCapture?.open(button);
   if (button === elements.insightsButton || button === elements.sidebarStreakPill) runAction("insights:open", openInsightsView);
   if (button === elements.closeInsightsButton) showReader();
   if (button === elements.generateDnaCardButton) openReadingDnaCard();
@@ -638,7 +652,7 @@ function handleDocumentChange(event) {
 }
 
 function isReaderVisible() {
-  if (elements.drawer?.open || window.LocalIntake?.isOpen?.() || window.LibraryBackup?.isOpen?.()
+  if (elements.drawer?.open || window.LocalIntake?.isOpen?.() || window.LibraryBackup?.isOpen?.() || window.QueueCapture?.isOpen?.()
       || isInsightsOpen() || window.QuoteCardStudio?.isOpen?.()) return false;
   return window.ReadingAnchor.isReaderShortcutEnabled({
     readerVisible: !elements.readerModeView.classList.contains("hidden"),
@@ -650,7 +664,14 @@ function isReaderVisible() {
 }
 
 function handleReadingShortcut(event) {
-  if (elements.drawer?.open || window.LocalIntake?.isOpen?.() || window.LibraryBackup?.isOpen?.()) return;
+  if (elements.drawer?.open || window.LocalIntake?.isOpen?.() || window.LibraryBackup?.isOpen?.() ||
+      window.QueueCapture?.isOpen?.() || window.QuoteCardStudio?.isOpen?.()) return;
+  if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && !event.isComposing &&
+      String(event.key).toLowerCase() === "l") {
+    event.preventDefault();
+    window.QueueCapture?.open(document.activeElement);
+    return;
+  }
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   if (event.key === "Escape" && state.zenMode && !window.QuoteCardStudio?.isOpen?.()) {
     event.preventDefault();
@@ -668,12 +689,16 @@ function handleReadingShortcut(event) {
     return;
   }
   if (key === "s") {
-    if (!state.currentArticle?.url) return;
+    if (!state.currentArticle?.url || state.queuedReading) return;
     event.preventDefault();
     runAction("reading:saveLater", toggleReadLater);
   }
   if (key === "n") {
     event.preventDefault();
+    if (state.queuedReading) {
+      runAction("shelf:back", returnToQueue);
+      return;
+    }
     dismissResumePrompt();
     runAction("reading:skip", requestLoopSkip);
   }
@@ -804,6 +829,7 @@ async function applyNextReadingView(view, { savedScrollTop } = {}) {
   hideNextReadingNotice();
   if (view.replaceCurrent && view.nextReading) {
     await window.ReaderProgressTracker?.stop();
+    setQueuedReading();
     state.currentSite = view.nextReading.site;
     state.currentArticle = view.nextReading.article;
     state.currentArticleSource = view.nextReading.article.source || "";
@@ -958,6 +984,7 @@ async function toggleKnowledgeView() {
 }
 
 function prepareKnowledgeView() {
+  cancelShelfOpen();
   forceCloseQuickTranslate();
   closeDrawer();
   elements.libraryView?.classList.add("hidden");
@@ -972,6 +999,7 @@ function getReadingTrackerContext() {
   return {
     articleUrl: state.currentArticle.url,
     articleTitle: state.readerArticle.title || state.currentArticle.title,
+    readingMode: state.queuedReading ? "shelf" : "today",
     siteId: state.currentSite?.id || "",
     siteTitle: state.currentSite?.title || "",
     siteDomain: state.currentSite?.domain || ""
@@ -1099,7 +1127,7 @@ function renderReaderArticle(article, resume = null) {
   updateRemainingReadingTime(0, false);
   resetReaderScroll();
   elements.readerArticle.innerHTML = `
-    <div class="article-eyebrow">今日精选 · ${escapeHtml(hostname)}</div>
+    <div class="article-eyebrow">${state.queuedReading ? "稍后读" : "今日精选"} · ${escapeHtml(hostname)}</div>
     <h1>${escapeHtml(article.title)}</h1>
     <div class="reader-meta">
       ${article.byline ? `<span>${escapeHtml(article.byline)}</span>` : ""}
@@ -1107,6 +1135,7 @@ function renderReaderArticle(article, resume = null) {
       <span>${readingMinutes} 分钟</span>
     </div>
     ${article.content}
+    ${state.queuedReading ? '<footer class="queued-reader-end"><button class="ghost" data-shelf-return="true" type="button">返回稍后读</button></footer>' : ""}
   `;
   decorateReaderLinks();
   window.ReadingMarks?.paintMarks?.(elements.readerArticle, state.currentMarks || []);
@@ -1118,7 +1147,8 @@ function renderReaderArticle(article, resume = null) {
       restoreReadingPosition(resume);
       window.ReaderProgressTracker?.start();
       window.ReadingLoopView?.resetArticle?.({
-        paywalled: Boolean(state.paywallDetection?.paywalled)
+        paywalled: Boolean(state.paywallDetection?.paywalled),
+        infiniteOrUnknownEnd: Boolean(state.queuedReading)
       });
     });
   });
@@ -1182,15 +1212,16 @@ function mirrorActionHtml() {
 }
 
 function showReader() {
+  cancelShelfOpen();
   if (window.KnowledgeUI?.isOpen?.()) window.KnowledgeUI.close();
   elements.libraryView?.classList.add("hidden");
   elements.shelfView?.classList.add("hidden");
   elements.insightsView?.classList.add("hidden");
   elements.onboardingView?.classList.add("hidden");
   elements.libraryButton?.classList.remove("active");
-  elements.shelfButton?.classList.remove("active");
+  elements.shelfButton?.classList.toggle("active", Boolean(state.queuedReading));
   elements.insightsButton?.classList.remove("active");
-  elements.todayButton?.classList.add("active");
+  elements.todayButton?.classList.toggle("active", !state.queuedReading);
   elements.knowledgeButton?.classList.remove("active");
   state.showingOriginal = false;
   elements.readerModeView.classList.remove("hidden");
@@ -1203,6 +1234,7 @@ function isLibraryOpen() {
 
 async function openLibraryView() {
   if (isLibraryOpen()) return;
+  cancelShelfOpen();
   window.VoiceReader?.stop?.({ silent: true });
   setZenMode(false);
   await window.ReaderProgressTracker?.flush();
@@ -2080,6 +2112,9 @@ function rememberRecentArticle() {
 
 async function openShelfView() {
   if (isShelfOpen()) return;
+  cancelShelfOpen();
+  nextReadingSession.begin();
+  setBusy(false);
   window.VoiceReader?.stop?.({ silent: true });
   setZenMode(false);
   await window.ReaderProgressTracker?.flush();
@@ -2100,9 +2135,13 @@ async function openShelfView() {
 }
 
 function setShelfTab(tab) {
-  state.shelfTab = tab === "recent" ? "recent" : "later";
+  const next = tab === "recent" ? "recent" : "later";
+  if (next !== state.shelfTab) cancelShelfOpen();
+  state.shelfTab = next;
   document.querySelectorAll("[data-shelf-tab]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.shelfTab === state.shelfTab);
+    const active = button.dataset.shelfTab === state.shelfTab;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
   });
   if (elements.shelfHeading) elements.shelfHeading.textContent = state.shelfTab === "recent" ? "最近阅读" : "稍后读";
   renderShelf();
@@ -2118,32 +2157,161 @@ function renderShelf() {
   }
   if (!items.length) {
     elements.shelfList.innerHTML = state.shelfTab === "later"
-      ? `<div class="empty-site-tree"><strong>读到想留着的文章，点顶部“稍后读”即可。</strong></div>`
+      ? `<div class="empty-site-tree"><strong>还没有留下想读的文章。</strong><span>贴一个链接，或在阅读中存下来。</span></div>`
       : `<div class="empty-site-tree"><strong>还没有最近阅读。</strong></div>`;
     return;
   }
-  elements.shelfList.innerHTML = items.map((item) => `
+  elements.shelfList.innerHTML = items.map((item) => {
+    const url = escapeHtml(item.articleUrl);
+    const loading = item.articleUrl === state.shelfPendingUrl;
+    const problem = state.shelfProblem?.url === item.articleUrl ? state.shelfProblem.reason : "";
+    const source = item.archivedId ? "知识库全文" : item.offlineCopy ? "可离线" : "仅链接";
+    const progress = Number(item.progressPercent) || 0;
+    const detail = [item.siteTitle || item.siteDomain || "来源未知", formatShelfTime(item.updatedAt), source, progress > 0 ? `已读 ${progress}%` : ""].filter(Boolean).join(" · ");
+    return `
     <article class="shelf-card">
-      <button class="shelf-open" type="button" data-shelf-action="open" data-shelf-url="${escapeHtml(item.articleUrl)}">
+      <button class="shelf-open" type="button" data-shelf-action="open" data-shelf-url="${url}" ${loading ? 'aria-disabled="true" aria-busy="true"' : ""}>
         <strong>${escapeHtml(item.articleTitle || item.articleUrl)}</strong>
-        <span>${escapeHtml(item.siteTitle || item.siteDomain || "来源未知")} · ${escapeHtml(formatShelfTime(item.updatedAt))} · ${Number(item.progressPercent) || 0}%</span>
-        ${item.collected ? `<em class="shelf-collected">已收录</em>` : ""}
-        ${window.ReadingAnchor.shouldShowContinueTag(item) ? `<em class="shelf-collected">继续</em>` : ""}
+        <span>${escapeHtml(loading ? "正在打开正文…" : detail)}</span>
+        ${!loading && window.ReadingAnchor.shouldShowContinueTag(item) ? '<em class="shelf-collected">接着读</em>' : ""}
       </button>
-      <button class="shelf-remove ghost" type="button" data-shelf-action="remove" data-shelf-url="${escapeHtml(item.articleUrl)}">移除</button>
+      <button class="shelf-remove ghost" type="button" data-shelf-action="remove" data-shelf-url="${url}" ${loading ? "disabled" : ""}>移除</button>
+      ${problem ? `<div class="shelf-message">
+        <p>${problem === "needs-network" ? "尚没有本地正文。连上网络后可以重试，链接还在。" : "这篇暂时打不开。链接仍在清单里。"}</p>
+        <button type="button" class="ghost" data-shelf-action="retry" data-shelf-url="${url}">重试</button>
+        <button type="button" class="ghost" data-shelf-action="original" data-shelf-url="${url}">在浏览器打开</button>
+      </div>` : ""}
     </article>
-  `).join("");
+    `;
+  }).join("");
 }
 
 async function handleShelfAction(button) {
   const url = button.dataset.shelfUrl;
   if (!url) return;
-  if (button.dataset.shelfAction === "remove") {
-    await window.readerApi.removeShelfItem(state.shelfTab, url);
-    await refreshShelf();
+  if (button.dataset.shelfAction === "original") {
+    await window.readerApi.openExternalArticle(url);
     return;
   }
-  await openSavedArticle(url);
+  if (button.dataset.shelfAction === "remove") {
+    const removed = await window.readerApi.removeShelfItem(state.shelfTab, url);
+    if (state.shelfProblem?.url === url) state.shelfProblem = null;
+    await refreshShelf();
+    if (removed) setShelfFeedback("已从清单移除。知识库中的正文不变。");
+    elements.shelfHeading?.focus({ preventScroll: true });
+    return;
+  }
+  await openQueueArticle(url);
+}
+
+function setShelfFeedback(text = "") {
+  if (elements.shelfFeedback) elements.shelfFeedback.textContent = text;
+}
+
+function cancelShelfOpen() {
+  state.shelfOpenGeneration++;
+  state.shelfPendingUrl = "";
+  state.shelfProblem = null;
+  setShelfFeedback();
+}
+
+function focusQueueItem(url, action = "open") {
+  const target = [...elements.shelfList.querySelectorAll("button[data-shelf-url]")].find(
+    (button) => button.dataset.shelfUrl === url && button.dataset.shelfAction === action
+  );
+  (target || elements.shelfHeading)?.focus({ preventScroll: true });
+}
+
+async function showCapturedLink(result) {
+  setShelfTab("later");
+  await openShelfView();
+  await refreshShelf();
+  setShelfFeedback(result.created ? "链接已存好。" : "这篇已经在稍后读。");
+  focusQueueItem(result.articleUrl);
+}
+
+function setQueuedReading(reading = null) {
+  state.queuedReading = reading;
+  document.body.classList.toggle("is-queued-reading", Boolean(reading));
+  const back = document.getElementById("returnFromQueued");
+  if (back) back.hidden = !reading;
+}
+
+async function returnToQueue(reading = state.queuedReading) {
+  await window.ReaderProgressTracker?.stop();
+  await openShelfView();
+  if (reading?.tab) setShelfTab(reading.tab);
+  if (reading?.url) focusQueueItem(reading.url);
+}
+
+async function returnToToday() {
+  if (!state.queuedReading && state.currentArticle) {
+    showReader();
+    return;
+  }
+  if (isReaderVisible() && !state.queuedReading && !state.currentArticle && state.busy) return;
+  await window.ReaderProgressTracker?.stop();
+  setQueuedReading();
+  state.currentArticle = null;
+  state.readerArticle = null;
+  state.currentMarks = [];
+  showReader();
+  await startReadingLoop();
+}
+
+async function openQueueArticle(url) {
+  if (state.shelfPendingUrl === url || !isShelfOpen()) return;
+  const generation = ++state.shelfOpenGeneration;
+  const reading = { url, tab: state.shelfTab };
+  const current = () => generation === state.shelfOpenGeneration && isShelfOpen();
+  state.shelfPendingUrl = url;
+  state.shelfProblem = null;
+  setShelfFeedback("正在打开这篇文章…");
+  renderShelf();
+  focusQueueItem(url);
+  let result;
+  try { result = await window.readerApi.openQueueItem(url, navigator.onLine === false); }
+  catch { result = { reason: "unavailable" }; }
+  if (!current()) return;
+  state.shelfPendingUrl = "";
+  if (result?.archivedId) {
+    prepareKnowledgeView();
+    let opened = false;
+    try {
+      opened = await window.KnowledgeUI?.openArticleInRereader(result.archivedId, "", {
+        backLabel: "← 稍后读", onBack: () => returnToQueue(reading)
+      });
+    } catch {}
+    if (!opened && window.KnowledgeUI?.isOpen?.()) {
+      await returnToQueue(reading);
+      setShelfFeedback("知识库中的正文暂时打不开。链接仍在清单里。");
+    }
+    return;
+  }
+  if (!result?.readerArticle) {
+    state.shelfProblem = { url, reason: result?.reason || "unavailable" };
+    setShelfFeedback("没有打开正文。链接仍在清单里。");
+    renderShelf();
+    focusQueueItem(url, "retry");
+    return;
+  }
+  await window.ReaderProgressTracker?.stop();
+  if (!current()) return;
+  dismissResumePrompt();
+  setQueuedReading(reading);
+  state.currentSite = result.site;
+  state.currentArticle = result.article;
+  state.currentArticleSource = "queued";
+  state.readerArticle = result.readerArticle;
+  state.currentMarks = [];
+  state.paywallDetection = null;
+  state.bypassUrls = [];
+  hideNextReadingNotice();
+  renderCurrentReading();
+  renderReaderArticle(result.readerArticle, result.resume);
+  showReader();
+  elements.readerModeView?.focus({ preventScroll: true });
+  setStatus(result.offlineCopy ? "此篇已有离线正文。" : "正文可以阅读，暂未保存离线副本。");
 }
 
 async function openSavedArticle(url) {
@@ -2162,6 +2330,7 @@ async function openSavedArticle(url) {
       return;
     }
     state.currentSite = result.site;
+    setQueuedReading();
     state.currentArticle = result.article;
     state.currentArticleSource = result.article?.source || "";
     state.readerArticle = result.readerArticle;
@@ -2222,7 +2391,11 @@ function restoreReadingPosition(resume) {
   const target = window.ReadingAnchor.resolveRestoreTargetFromResume
     ? resolve(layout, resume)
     : resolve(layout, anchor);
-  elements.readerModeView.scrollTop = target.scrollTop;
+  if (typeof elements.readerModeView.scrollTo === "function") {
+    elements.readerModeView.scrollTo({ top: target.scrollTop, behavior: "instant" });
+  } else {
+    elements.readerModeView.scrollTop = target.scrollTop;
+  }
   if (target.mode === "paragraph" && Number.isInteger(target.paragraphIndex)) {
     const paragraph = elements.readerArticle.querySelectorAll("p")[target.paragraphIndex];
     paragraph?.classList.add("reading-anchor-highlight");
@@ -2573,6 +2746,7 @@ async function saveCurrentAndSkip() {
 }
 
 async function crossReadingLoop() {
+  if (state.queuedReading) return returnToQueue();
   if (state.loopCrossing) return;
   state.loopCrossing = true;
   state.nextReadingRetry = { type: "open" };
@@ -2591,6 +2765,7 @@ async function crossReadingLoop() {
 }
 
 async function presentPickedReading(result, { resume = null } = {}) {
+  setQueuedReading();
   if (!result?.site || !result?.article || !result?.readerArticle) {
     const view = window.NextReadingSession.decideLoopPickupView({
       ...(result || {}),
@@ -2866,6 +3041,7 @@ function updateSidebarInsights(insights) {
 }
 
 async function openInsightsView() {
+  cancelShelfOpen();
   if (isInsightsOpen()) {
     await refreshInsights();
     return;

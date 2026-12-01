@@ -11,7 +11,7 @@ const { inspectArticle } = require("./services/articlePicker");
 const { Translator } = require("./services/translator");
 const { SiteStore } = require("./services/siteStore");
 const { BypassRegistry } = require("./services/bypassRegistry");
-const { extractReaderArticle } = require("./services/readerMode");
+const { extractReaderArticle, extractQueuedArticle } = require("./services/readerMode");
 const { installRequestBlocker } = require("./services/requestBlocker");
 const { ArticlePrefetcher } = require("./services/articlePrefetcher");
 const { ArticleCache } = require("./services/articleCache");
@@ -28,6 +28,7 @@ const { ReadingLoopService } = require("./services/readingLoopService");
 const { ReadingInsightsService } = require("./services/readingInsights");
 const { closeKnowledgeOnQuit } = require("./services/closeKnowledgeOnQuit");
 const { createBackupController } = require("./services/portableLibrary");
+const { createQueuedReading } = require("./services/queuedReading");
 const { setBrowserDiagnosticRecorder } = require("./services/browserExtractionController");
 const {
   boundedId,
@@ -93,6 +94,7 @@ let secureSettingsStore;
 let knowledgeAnalysisQueue;
 let runtimeDiagnosticsStore;
 let portableLibrary;
+let queuedReading;
 let knowledgeQuitStarted = false;
 let startupFailed = false;
 
@@ -210,6 +212,7 @@ async function startApplication() {
   siteHealthStore = new SiteHealthStore(app.getPath("userData"));
   knowledgeDatabase = new KnowledgeDatabase(app.getPath("userData"));
   portableLibrary = createBackupController({ database: knowledgeDatabase, saveDialog: (window, options) => dialog.showSaveDialog(window, options) });
+  queuedReading = createQueuedReading({ database: knowledgeDatabase, cache: articleCache, extract: extractQueuedArticle });
   secureSettingsStore = new SecureSettingsStore(app.getPath("userData"), { safeStorage });
   knowledgeAnalysisQueue = new KnowledgeAnalysisQueue({
     database: knowledgeDatabase,
@@ -341,7 +344,7 @@ function registerIpcHandlers() {
       return { ignored: true, reason: "closed", newlyCompleted: false, analysisQueued: false };
     }
     const progress = validateReadingProgress(payload);
-    const cachedItem = await articleCache.getArticle(progress.articleUrl);
+    const cachedItem = progress.sessionId.startsWith("shelf:") ? null : await articleCache.getArticle(progress.articleUrl);
     const result = knowledgeDatabase.recordProgress(progress, cachedItem);
     if (result.newlyCompleted || result.analysisQueued) knowledgeAnalysisQueue.wake();
     return result;
@@ -350,6 +353,19 @@ function registerIpcHandlers() {
   handleIpc("reading:saveLater", async (_event, payload) => {
     return knowledgeDatabase.saveForLater(validateShelfItem(payload));
   });
+
+  handleIpc("reading:captureQueueLink", async (_event, payload) => {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return { error: "invalid-link" };
+    let articleUrl, articleTitle;
+    try {
+      articleUrl = normalizeHttpUrl(payload.url, { label: "Article link" });
+      articleTitle = boundedString(payload.title, { label: "Title", maxLength: 160 });
+    } catch { return { error: "invalid-link" }; }
+    return knowledgeDatabase.captureShelfLink({ articleUrl, articleTitle });
+  });
+
+  handleIpc("reading:openQueueItem", async (_event, url, offline) =>
+    queuedReading.open(normalizeHttpUrl(url, { label: "Article link" }), { offline: offline === true }));
 
   handleIpc("reading:restoreLater", async (_event, payload) => {
     return knowledgeDatabase.restoreReadLater(validateShelfItem(payload));

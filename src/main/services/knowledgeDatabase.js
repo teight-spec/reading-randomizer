@@ -22,9 +22,15 @@ const READ_THRESHOLDS = {
 };
 
 const RECENT_READ_LIMIT = 50;
+const QUEUE_COPY_MAX_BYTES = 2 * 1024 * 1024;
+const QUEUE_STORAGE_MAX_BYTES = 32 * 1024 * 1024;
 // Persisted archive snapshots are normalized on ingest. Never project their full bodies in a list.
 const HAS_TEXT = "length(trim(a.content_text, char(9, 10, 13, 32))) > 0";
 const HAS_HTML = "length(trim(a.content_html, char(9, 10, 13, 32))) > 0";
+const SHELF_ARCHIVE_ID = `COALESCE(CASE WHEN ${HAS_TEXT} THEN a.id END,
+  (SELECT p.id FROM articles p WHERE p.original_url IN (s.article_url, s.canonical_url)
+     AND length(trim(p.content_text, char(9, 10, 13, 32))) > 0
+     ORDER BY p.completed_at DESC, p.id DESC LIMIT 1))`;
 function storedTextFlags(hasText, hasHtml) {
   return { snapshotSaved: Boolean(hasText && hasHtml), offlineReadable: Boolean(hasText), contentLabel: hasText ? null : "正文未保存" };
 }
@@ -52,6 +58,11 @@ class KnowledgeDatabase {
     this.db.exec("PRAGMA secure_delete = ON");
     this.db.exec("PRAGMA wal_autocheckpoint = 500");
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS queued_reading_copies (
+        canonical_url TEXT PRIMARY KEY,
+        reader_json TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version INTEGER PRIMARY KEY,
         applied_at TEXT NOT NULL
@@ -1106,6 +1117,57 @@ class KnowledgeDatabase {
     });
   }
 
+  captureShelfLink({ articleUrl, articleTitle }) {
+    const canonical = normalizeUrl(articleUrl);
+    if (!canonical) throw new Error("A valid article URL is required");
+    const domain = safeHost(canonical);
+    return this.transaction(() => {
+      // A repeated paste is not an edit to the existing title, date or seat.
+      if (this.db.prepare("SELECT 1 FROM reading_shelf WHERE kind = 'later' AND canonical_url = ?").get(canonical)) {
+        return { created: false, articleUrl: canonical };
+      }
+      if (this.db.prepare("SELECT COUNT(*) AS n FROM reading_shelf WHERE kind = 'later'").get().n >= 200) {
+        return { error: "queue-full" };
+      }
+      const position = this.getReadingPosition(canonical);
+      this.upsertShelfRow("later", { articleUrl: canonical,
+        articleTitle: articleTitle || position?.articleTitle || queueLinkTitle(canonical), siteDomain: domain,
+        progressPercent: position?.progressPercent ?? 0, anchor: position?.anchor ?? null });
+      return { created: true, articleUrl: canonical };
+    });
+  }
+
+  getQueuedCopy(articleUrl) {
+    const canonical = normalizeUrl(articleUrl);
+    const row = canonical && this.db.prepare("SELECT reader_json FROM queued_reading_copies WHERE canonical_url = ?").get(canonical);
+    try {
+      const data = JSON.parse(row?.reader_json || "null");
+      return typeof data?.readerArticle?.content === "string" && typeof data.readerArticle.textContent === "string" ? data : null;
+    } catch { return null; }
+  }
+
+  saveQueuedCopy(articleUrl, data) {
+    const canonical = normalizeUrl(articleUrl);
+    if (!canonical || !data?.readerArticle?.content || !data.readerArticle.textContent) return { saved: false };
+    const json = JSON.stringify(data);
+    const bytes = Buffer.byteLength(json);
+    if (bytes > QUEUE_COPY_MAX_BYTES) return { saved: false, reason: "size" };
+    return this.transaction(() => {
+      const ref = this.db.prepare("SELECT 1 FROM reading_shelf WHERE canonical_url = ? LIMIT 1").get(canonical);
+      if (!ref) return { saved: false, reason: "removed" };
+      if (this.getQueuedCopy(canonical)) return { saved: true };
+      const { used } = this.db.prepare("SELECT COALESCE(SUM(length(CAST(reader_json AS BLOB))),0) AS used FROM queued_reading_copies").get();
+      if (used + bytes > QUEUE_STORAGE_MAX_BYTES) return { saved: false, reason: "quota" };
+      this.db.prepare("INSERT OR REPLACE INTO queued_reading_copies (canonical_url, reader_json) VALUES (?, ?)").run(canonical, json);
+      return { saved: true };
+    });
+  }
+
+  pruneUnlistedQueueCopies() {
+    this.db.exec(`DELETE FROM queued_reading_copies AS copy
+      WHERE NOT EXISTS (SELECT 1 FROM reading_shelf s WHERE s.canonical_url = copy.canonical_url)`);
+  }
+
   restoreReadLater(payload) {
     return this.saveForLater(payload);
   }
@@ -1119,6 +1181,7 @@ class KnowledgeDatabase {
       `).get(safeKind, canonical);
       if (!existing) return null;
       this.db.prepare("DELETE FROM reading_shelf WHERE kind = ? AND canonical_url = ?").run(safeKind, canonical);
+      this.pruneUnlistedQueueCopies();
       return mapShelfRow(existing, false);
     });
   }
@@ -1135,6 +1198,7 @@ class KnowledgeDatabase {
           LIMIT ?
         )
       `).run(RECENT_READ_LIMIT);
+      this.pruneUnlistedQueueCopies();
       return this.listShelfRows("recent", RECENT_READ_LIMIT);
     });
   }
@@ -1151,7 +1215,9 @@ class KnowledgeDatabase {
     const canonical = normalizeUrl(articleUrl);
     if (!canonical) return null;
     const row = this.db.prepare(`
-      SELECT s.*, CASE WHEN a.id IS NULL THEN 0 ELSE 1 END AS collected
+      SELECT s.*, CASE WHEN a.id IS NULL THEN 0 ELSE 1 END AS collected,
+             ${SHELF_ARCHIVE_ID} AS archived_id,
+             EXISTS (SELECT 1 FROM queued_reading_copies copy WHERE copy.canonical_url = s.canonical_url) AS offline_copy
       FROM reading_shelf s
       LEFT JOIN articles a ON a.canonical_url = s.canonical_url
       WHERE s.canonical_url = ?
@@ -1202,6 +1268,7 @@ class KnowledgeDatabase {
       SELECT article_url, article_title, site_id, site_title, site_domain,
              progress_percent, anchor_json, last_seen_at
       FROM reading_sessions
+      WHERE session_id NOT LIKE 'shelf:%'
       ORDER BY last_seen_at DESC, rowid DESC
       LIMIT 1
     `).get();
@@ -1223,6 +1290,7 @@ class KnowledgeDatabase {
       SELECT article_url, article_title, site_id, site_title, site_domain,
              progress_percent, anchor_json, last_seen_at, completed_at
       FROM reading_sessions
+      WHERE session_id NOT LIKE 'shelf:%'
       ORDER BY last_seen_at DESC, rowid DESC
       LIMIT 1
     `).get();
@@ -1280,7 +1348,9 @@ class KnowledgeDatabase {
 
   listShelfRows(kind, limit) {
     return this.db.prepare(`
-      SELECT s.*, CASE WHEN a.id IS NULL THEN 0 ELSE 1 END AS collected
+      SELECT s.*, CASE WHEN a.id IS NULL THEN 0 ELSE 1 END AS collected,
+             ${SHELF_ARCHIVE_ID} AS archived_id,
+             EXISTS (SELECT 1 FROM queued_reading_copies copy WHERE copy.canonical_url = s.canonical_url) AS offline_copy
       FROM reading_shelf s
       LEFT JOIN articles a ON a.canonical_url = s.canonical_url
       WHERE s.kind = ?
@@ -1380,8 +1450,18 @@ function mapShelfRow(row, collected = false) {
     progressPercent: Math.round(Number(row.progress_percent) || 0),
     anchor: parseAnchor(row.anchor_json),
     collected: Boolean(collected || row.collected),
+    archivedId: row.archived_id ?? null,
+    offlineCopy: Boolean(row.offline_copy),
     updatedAt: row.updated_at
   };
+}
+
+function queueLinkTitle(url) {
+  const parsed = new URL(url);
+  let segment = parsed.pathname.split("/").filter(Boolean).at(-1) || "";
+  try { segment = decodeURIComponent(segment); } catch {}
+  const label = segment.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\.(?:html?|php)$/i, "").replace(/[-_]+/g, " ").trim();
+  return truncate(label || safeHost(url) || url, 160);
 }
 
 function normalizeUrl(value) {

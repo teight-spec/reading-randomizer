@@ -1,0 +1,17 @@
+.queue-capture form { display: grid; gap: 8px; margin-top: 14px; }
+.queue-capture label { margin-top: 5px; color: var(--text-strong); font-size: 13px; }
+.queue-capture input { width: 100%; min-width: 0; }
+.queue-capture button[type="submit"] { justify-self: start; }
+.shelf-feedback:empty { display: none; }
+.shelf-feedback { color: var(--muted); margin: 0 0 12px; }
+.shelf-list .shelf-card { flex-wrap: wrap; }
+.shelf-open strong { overflow-wrap: anywhere; }
+.shelf-message { flex: 1 0 100%; padding: .45rem .6rem; background: var(--surface-soft); border-radius: 4px; }
+.shelf-message p { margin: 0 0 .5rem; }
+.shelf-message button { margin-right: .35rem; }
+.queued-reader-end { display: flex; margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+body.is-queued-reading .reader-next-actions, body.is-queued-reading #readLaterButton { display: none !important; }
+body.is-queued-reading #issueNumber { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .reader-mode { scroll-behavior: auto; }
+}

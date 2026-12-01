@@ -87,7 +87,7 @@ const TAG_ATTRIBUTES = {
   time: new Set(["datetime"])
 };
 
-function sanitizeArticleHtml(html = "", baseUrl = "") {
+function sanitizeArticleHtml(html = "", baseUrl = "", { allowImages = true } = {}) {
   const resolvedBaseUrl = safeBaseUrl(baseUrl);
   const dom = new JSDOM(`<!doctype html><body>${String(html || "")}</body>`, {
     url: resolvedBaseUrl
@@ -123,6 +123,10 @@ function sanitizeArticleHtml(html = "", baseUrl = "") {
         }
       }
       if (tag === "img") {
+        if (!allowImages) {
+          element.remove();
+          continue;
+        }
         normalizeUrlAttribute(element, "src", resolvedBaseUrl, new Set(["https:"]));
         if (!element.hasAttribute("src")) {
           element.remove();

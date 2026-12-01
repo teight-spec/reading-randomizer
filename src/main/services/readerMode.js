@@ -64,7 +64,13 @@ async function extractReaderArticle(url) {
   throw error;
 }
 
-async function fetchHtml(url, diagnostics) {
+async function extractQueuedArticle(url) {
+  const { html } = await fetchHtml(url, null, { browserFallback: false });
+  // A user-selected link is not an invitation to visit sibling pages or mirrors.
+  return extractFromHtml(url, html, { url, selectorMatches: [] });
+}
+
+async function fetchHtml(url, diagnostics, { browserFallback = true } = {}) {
   const response = await requestGovernance.request(url, {
     timeoutMs: READER_TIMEOUT_MS,
     source: "article-fetch",
@@ -78,7 +84,7 @@ async function fetchHtml(url, diagnostics) {
     diagnostics.htmlBytes = Math.max(diagnostics.htmlBytes || 0, Buffer.byteLength(response.text || "", "utf8"));
   }
   if (!response.ok) {
-    if (shouldTryBrowserHtml(url, response.status)) {
+    if (browserFallback && shouldTryBrowserHtml(url, response.status)) {
       return fetchHtmlWithBrowser(url, diagnostics);
     }
     const error = new Error(`Reader mode request failed: ${response.status}`);
@@ -747,6 +753,7 @@ function escapeHtml(text = "") {
 module.exports = {
   discoverArticleVariants,
   extractReaderArticle,
+  extractQueuedArticle,
   isSafeArticleUrl,
   _extractFromHtml: extractFromHtml
 };

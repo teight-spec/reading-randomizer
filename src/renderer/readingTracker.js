@@ -47,7 +47,7 @@
       const timestamp = new Date().toISOString();
       this.session = {
         ...context,
-        sessionId: createSessionId(),
+        sessionId: (context.readingMode === "shelf" ? "shelf:" : "") + createSessionId(),
         startedAt: timestamp,
         activeMs: 0,
         maxScrollDepth: 0,

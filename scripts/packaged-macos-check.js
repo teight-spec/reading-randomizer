@@ -4,6 +4,7 @@ const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { once } = require("node:events");
+const { createServer } = require("node:http");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { DatabaseSync } = require("node:sqlite");
 const { SiteStore } = require("../src/main/services/siteStore");
@@ -32,7 +33,7 @@ function mac(command, args) {
 }
 
 function startApp(executable, profile, fixture, { cdp = true } = {}) {
-  const args = [`--user-data-dir=${profile}`, "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND"];
+  const args = [`--user-data-dir=${profile}`, "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"];
   if (cdp) args.push("--remote-debugging-pipe");
   const child = spawn(executable, args, {
     cwd: fixture.root,
@@ -149,6 +150,7 @@ async function main() {
   const profile = path.join(root, "data"), temporaryApps = path.join(root, "Applications copy");
   const applications = new Set();
   let stage = "preflight", mount = null;
+  let queueFixtureServer = null;
   try {
     await Promise.all([fixture.home, fixture.tmp, profile, temporaryApps].map((folder) => fs.mkdir(folder, { mode: 0o700 })));
     let source = supplied;
@@ -353,18 +355,114 @@ async function main() {
     try { assert.equal(newDb.prepare("SELECT count(*) AS n FROM analysis_jobs").get().n, 0); }
     finally { newDb.close(); }
 
+    stage = "intentionally capture, read, and return offline";
+    const queuedTitle = "港口潮位日记", queuedLine = "第 44 段的灯已经熄灭";
+    const requests = [];
+    queueFixtureServer = createServer((request, response) => {
+      requests.push(request.url);
+      if (request.url !== "/tidal-journal") { response.writeHead(404); response.end(); return; }
+      const paragraphs = Array.from({ length: 86 }, (_, i) =>
+        `<p>${i === 43 ? queuedLine : `第 ${i+1} 段记录潮汐`}，码头另一侧的灯还是亮的。我们把这一页和日期一同记下，等海风从水面吹过，再听到小船缓慢划过岸边的声音。</p>`
+      ).join("\n");
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(`<!doctype html><head><title>${queuedTitle}</title><link rel="amphtml" href="/not-a-request"></head><body>
+        <main><article><h1>${queuedTitle}</h1>${paragraphs}<img src="/not-an-image-request"></article></main></body>`);
+    });
+    queueFixtureServer.listen(0, "127.0.0.1");
+    await once(queueFixtureServer, "listening");
+    const link = `http://127.0.0.1:${queueFixtureServer.address().port}/tidal-journal`;
+    const coldLink = "https://queue-unavailable.invalid/missing";
+    const queueProfile = path.join(root, "queue-profile");
+    await fs.mkdir(queueProfile, { mode: 0o700 });
+    const intent = open(queueProfile);
+    page = await connect(intent);
+    await page.command("Emulation.setFocusEmulationEnabled", { enabled: true });
+    async function capture(url, label, selector) {
+      if (selector) {
+        await page.click(selector);
+      } else {
+        const shortcut = { modifiers: 12, key: "L", code: "KeyL", windowsVirtualKeyCode: 76, nativeVirtualKeyCode: 37 };
+        await page.command("Input.dispatchKeyEvent", { ...shortcut, type: "rawKeyDown" });
+        await page.command("Input.dispatchKeyEvent", { ...shortcut, type: "keyUp" });
+      }
+      await page.wait("capture places focus in the link field", "document.activeElement.id==='queueCaptureUrl'");
+      await page.js(`document.getElementById('queueCaptureUrl').value=${JSON.stringify(url)};
+        document.getElementById('queueCaptureTitle').value=${JSON.stringify(label)};
+        document.getElementById('queueCaptureForm').requestSubmit();`);
+      await page.wait("capture closes after an explicit save", "!document.getElementById('queueCaptureDialog').open");
+      await page.wait("capture selects the saved item's row", "document.activeElement.dataset.shelfAction==='open'");
+    }
+    await page.wait("clean install can capture without a source", "!document.querySelector('#onboardingView').classList.contains('hidden')");
+    await capture(link + "?utm_source=fixture#section", "早上的潮汐", '#onboardingView [data-queue-capture]');
+    const queued = (await page.js("window.readerApi.listShelf()")).later[0];
+    assert.equal(queued.articleUrl, link);
+    await capture(link + "?utm_medium=duplicate", "不覆盖原名", '#shelfView [data-queue-capture]');
+    assert.deepEqual((await page.js("window.readerApi.listShelf()")).later, [queued]);
+    await capture(coldLink, "尚未打开的资料");
+    assert.equal(requests.length, 0);
+    assert.equal(await page.js("document.querySelectorAll('.shelf-open').length"), 2);
+    async function openQueued(url) {
+      await page.js(`Array.from(document.querySelectorAll('.shelf-open')).find(b=>b.dataset.shelfUrl===${JSON.stringify(url)}).click()`);
+    }
+    const openedAt = Date.now();
+    await openQueued(link);
+    await page.wait("selected article opens in its own reading mode", `document.body.classList.contains('is-queued-reading') &&
+      document.querySelector('#readerArticle h1')?.textContent.includes(${JSON.stringify(queuedTitle)})`);
+    const firstOpenMs = Date.now() - openedAt;
+    assert.deepEqual(requests, ["/tidal-journal"]);
+    assert.ok(!(await page.js("document.querySelector('#readerArticle img')")));
+    assert.equal(await page.js("getComputedStyle(document.querySelector('.reader-next-actions')).display"), "none");
+    const beforeClose = await page.js(`(async () => {
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const scroller=document.getElementById('readerModeView');
+      const paragraph=[...scroller.querySelectorAll('#readerArticle p')].find(p=>p.textContent.startsWith(${JSON.stringify(queuedLine)}));
+      scroller.scrollTo({top:paragraph.getBoundingClientRect().top-scroller.getBoundingClientRect().top+scroller.scrollTop,behavior:'instant'});
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      await window.ReaderProgressTracker.flush();
+      return scroller.scrollTop;
+    })()`);
+    assert.ok(beforeClose > 1000);
+    await page.click("#returnFromQueued");
+    await page.wait("return is to the exact shelf item", `document.activeElement.dataset.shelfUrl===${JSON.stringify(link)}`);
+    assert.ok((await page.js("window.readerApi.listShelf()")).later.find(r => r.articleUrl === link).offlineCopy);
+    await quit(intent);
+
+    const queueAgain = open(queueProfile);
+    page = await connect(queueAgain);
+    await page.command("Network.enable");
+    await page.command("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+    await page.wait("restart preserves the shelf and its local-copy label", "document.querySelectorAll('.shelf-open').length===2 && document.querySelector('#shelfView').textContent.includes('可离线')");
+    await openQueued(coldLink);
+    await page.wait("offline error is inline and recovers keyboard focus", "document.querySelector('.shelf-message')?.textContent.includes('链接还在') && document.activeElement.dataset.shelfAction==='retry'");
+    assert.equal((await page.js("window.readerApi.listShelf()")).later.length, 2);
+    const continuedAt = Date.now();
+    await openQueued(link);
+    await page.wait("cached article resumes at the saved place", `!document.querySelector('#readerModeView').classList.contains('hidden') &&
+      Math.abs(document.querySelector('#readerModeView').scrollTop-${beforeClose}) < 150 && document.querySelector('#readerArticle').textContent.includes(${JSON.stringify(queuedLine)})`);
+    const offlineResumeMs = Date.now() - continuedAt;
+    assert.deepEqual(requests, ["/tidal-journal"]);
+    assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 0);
+    assert.equal(await page.js("window.readerApi.getResumeOffer()"), null);
+    await quit(queueAgain);
+    await new Promise((resolve, reject) => queueFixtureServer.close((error) => error ? reject(error) : resolve()));
+    queueFixtureServer = null;
+
     console.log(JSON.stringify({ gate: "packaged-macos", format: supplied.endsWith(".dmg") ? "disk-image" : "app-bundle",
       macos: mac("sw_vers", ["-productVersion"]), arch: process.arch, appVersion: manifest.version, codesign: "strict-verified",
       separateInstallLocation: true, firstLaunch: true, keyboardSettings: true, sameProfileSingleOwner: true,
       saveOnWindowClose: true, reopenFromDuplicate: true, preferencesAfterMove: true, offlineExactTextRecovery: true,
       externalRendererResources: 0, analysisJobs: 0, damagedDatabasePreserved: true,
       portability: { fileExported: true, filePickerIntoCleanApp: true, invalidFileRejected: true, cancelDidNotWrite: true,
-        findOriginalOffline: true, samePosition: true, duplicateDoesNotWrite: true, manualNativeSaveDialog: false } }, null, 2));
+        findOriginalOffline: true, samePosition: true, duplicateDoesNotWrite: true, manualNativeSaveDialog: false },
+      intentionalQueue: { captureNoRequests: true, exactFirstGet: requests.length, inlineOfflineFailure: true,
+        persistedOfflineResume: true, didNotFinishDailyReading: true, firstOpenMs, offlineResumeMs } }, null, 2));
   } catch (error) {
     for (const app of [...applications].slice(-2)) console.error(app.logs().slice(-4000));
     throw new Error(`${stage}: ${error.message}`, { cause: error });
   } finally {
     for (const app of applications) await quit(app, false).catch(() => {});
+    queueFixtureServer?.closeAllConnections?.();
+    queueFixtureServer?.close();
     // Never recursively remove a mounted disk image. Attempt to detach it before cleaning private fixture files.
     if (mount) mac("hdiutil", ["detach", mount]);
     await fs.rm(root, { recursive: true, force: true });
