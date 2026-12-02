@@ -8,13 +8,14 @@
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./refined.css">
   <link rel="stylesheet" href="./reading-loop.css">
-  <link rel="stylesheet" href="./consumer-studio.css">
+  <link rel="stylesheet" href="./reader-studio.css">
   <link rel="stylesheet" href="./local-intake.css">
   <link rel="stylesheet" href="./portable-library.css">
   <link rel="stylesheet" href="./queued-reading.css">
   <link rel="stylesheet" href="./editorial-reader.css">
 </head>
 <body>
+  <a class="skip-link" href="#readerModeView">跳到正文</a>
   <main class="reader-app">
     <aside class="source-sidebar">
       <div class="sidebar-brand">
@@ -42,7 +43,7 @@
         </button>
       </nav>
 
-      <button id="sidebarStreakPill" class="sidebar-streak-pill" type="button" title="查看每日重温与阅读基因">
+      <button id="sidebarStreakPill" class="sidebar-streak-pill" type="button" title="查看每日重温与阅读统计">
         <span class="sidebar-streak-dot" aria-hidden="true"></span>
         <span id="sidebarStreakText">开启今日阅读</span>
       </button>
@@ -71,8 +72,8 @@
         </div>
         <nav class="toolbar" aria-label="文章操作">
           <button class="ghost" id="returnFromQueued" data-shelf-return="true" type="button" hidden>返回稍后读</button>
-          <button id="listenButton" class="ghost" type="button" aria-pressed="false" title="随耳伴读：本地语音朗读">听这篇</button>
-          <button id="quoteCardButton" class="ghost" type="button" title="金句海报工坊">制卡</button>
+          <button id="listenButton" class="ghost" type="button" aria-pressed="false" title="本地语音朗读">听这篇</button>
+          <button id="quoteCardButton" class="ghost" type="button" title="生成摘录卡片">制卡</button>
           <button id="zenModeButton" class="ghost" type="button" aria-pressed="false" title="专注沉浸模式 (快捷键 F)">专注</button>
           <button id="keepQueuedCopy" class="ghost" type="button" hidden>收进知识库</button>
           <button id="readLaterButton" class="ghost" type="button">稍后读</button>
@@ -117,8 +118,9 @@
             <div class="reading-bookmark-actions">
               <button id="readingBookmarkOpen" class="reading-bookmark-open" type="button">回到原句</button>
               <button id="readingBookmarkCard" class="reading-bookmark-open" type="button">制金句卡</button>
+              <button id="readingBookmarkDismiss" class="reading-bookmark-open" type="button">收起</button>
             </div>
-            <p class="reading-bookmark-hint">滑掉即可</p>
+            <p class="reading-bookmark-hint">滑掉或按 Esc 收起</p>
           </div>
           <div id="nextReadingNotice" class="next-reading-notice hidden" role="status"></div>
           <div id="readerArticle" class="reader-article"></div>
@@ -130,7 +132,7 @@
             <button id="saveAndNextButton" class="reader-next-secondary" type="button">存下再换</button>
             <button id="nextButton" class="reader-next-float" type="button">下一篇</button>
           </div>
-          <div id="voicePlayerBar" class="voice-player-bar hidden" role="region" aria-label="随耳伴读播放器">
+          <div id="voicePlayerBar" class="voice-player-bar hidden" role="region" aria-label="语音朗读控制条">
             <span class="voice-pulse-dot" aria-hidden="true"></span>
             <button id="voicePrevButton" class="ghost" type="button" aria-label="上一段">上一段</button>
             <button id="voicePlayPauseButton" class="voice-play-btn" type="button">暂停</button>
@@ -247,7 +249,7 @@
             <div class="knowledge-header-actions">
               <button type="button" data-local-intake="compose">带一篇文章进来</button>
               <button type="button" data-library-backup="manage" class="ghost" aria-haspopup="dialog">正文备份</button>
-              <button id="closeKnowledgeButton" class="ghost">返回阅读</button>
+              <button id="closeKnowledgeButton" class="ghost" type="button">返回阅读</button>
             </div>
           </header>
           <div class="knowledge-filters">
@@ -260,7 +262,7 @@
               <option value="analyzed">已分析</option>
               <option value="pending_analysis">等待 AI 分析</option>
               <option value="analysis_failed">分析失败</option>
-              <option value="content_missing">正文缺失</option>
+              <option value="content_missing">正文未保存</option>
               <option value="local_only">本地导入</option>
             </select>
           </div>
@@ -275,7 +277,7 @@
           </div>
           <section id="knowledgeRereader" class="local-reader" aria-label="本地全文" hidden>
             <header class="local-reader-tools">
-              <div class="local-reader-location"><button class="ghost" id="closeRereader">← 知识库</button><span id="rereaderLocator"></span></div>
+              <div class="local-reader-location"><button class="ghost" id="closeRereader" type="button">← 知识库</button><span id="rereaderLocator"></span></div>
               <button id="rereaderFindToggle" class="ghost document-find-toggle" type="button" aria-expanded="false" aria-keyshortcuts="Meta+F" title="查找正文（⌘F）" hidden>
                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6.9" cy="6.9" r="4.3"/><path d="m10.4 10.4 3 3"/></svg>
                 <span>查找</span>
@@ -293,16 +295,16 @@
           </section>
         </section>
 
-        <section id="insightsView" class="insights-view hidden" aria-label="每日重温与阅读基因">
+        <section id="insightsView" class="insights-view hidden" aria-label="每日重温与阅读回顾">
           <div class="insights-container">
             <header class="library-header">
               <div>
-                <span class="eyebrow">每日重温 · 阅读基因</span>
+                <span class="eyebrow">每日重温 · 阅读统计</span>
                 <h1>回顾</h1>
                 <p id="insightsSubtitle">让读过的句子与想法，在恰当的时候再次回到眼前。</p>
               </div>
               <div class="library-header-actions">
-                <button id="generateDnaCardButton" type="button">生成阅读基因卡</button>
+                <button id="generateDnaCardButton" type="button">生成回顾卡片</button>
                 <button id="closeInsightsButton" class="ghost" type="button">返回阅读</button>
               </div>
             </header>
@@ -310,15 +312,15 @@
             <section id="recallSection" class="insights-section">
               <div class="insights-section-head">
                 <h2>今日重温</h2>
-                <span id="recallSectionMeta">间隔重复 · 100% 本地</span>
+                <span id="recallSectionMeta">间隔重复 · 本地记录</span>
               </div>
               <div id="recallCardSlot"></div>
             </section>
 
             <section id="readingDnaSection" class="insights-section">
               <div class="insights-section-head">
-                <h2>阅读基因</h2>
-                <span id="dnaSectionMeta">持续累积的个人阅读年轮</span>
+                <h2>阅读统计</h2>
+                <span id="dnaSectionMeta">基于本地已完成阅读估算</span>
               </div>
               <div id="readingDnaContent"></div>
             </section>
@@ -329,8 +331,8 @@
           <div id="quickTranslateHandle" class="quick-translate-head">
             <strong>划词翻译</strong>
             <div class="quick-actions">
-              <button id="pinTranslateButton" class="ghost">固定</button>
-              <button id="closeQuickTranslateButton" class="ghost">关闭</button>
+              <button id="pinTranslateButton" class="ghost" type="button">固定</button>
+              <button id="closeQuickTranslateButton" class="ghost" type="button">关闭</button>
             </div>
           </div>
           <div class="quick-section-label">选中文本</div>
@@ -455,7 +457,7 @@
       <div id="quoteCardBackdrop" class="studio-backdrop"></div>
       <div class="studio-dialog">
         <header class="studio-head">
-          <strong id="quoteCardModalTitle">金句海报工坊</strong>
+          <strong id="quoteCardModalTitle">摘录卡片</strong>
           <button id="closeQuoteCardModal" class="ghost" type="button">关闭</button>
         </header>
         <div class="studio-body">
@@ -464,32 +466,33 @@
           </div>
           <div class="studio-controls-pane">
             <div class="studio-field">
-              <span class="studio-field-label">海报风格</span>
+              <span class="studio-field-label">卡片风格</span>
               <div id="quoteCardThemes" class="studio-theme-grid">
                 <button class="studio-theme-btn active" type="button" data-card-theme="paper" aria-pressed="true">
-                  <strong>宣纸典藏</strong>
-                  <small>温润宣纸 · 朱砂印章</small>
+                  <strong>宣纸</strong>
+                  <small>暖纸底色 · 印章</small>
                 </button>
                 <button class="studio-theme-btn" type="button" data-card-theme="midnight" aria-pressed="false">
-                  <strong>深夜黑胶</strong>
-                  <small>黑曜暗调 · 香槟金线</small>
+                  <strong>深夜</strong>
+                  <small>深色底 · 金线</small>
                 </button>
                 <button class="studio-theme-btn" type="button" data-card-theme="swiss" aria-pressed="false">
-                  <strong>瑞士杂志</strong>
-                  <small>极简网格 · 刊号排版</small>
+                  <strong>杂志</strong>
+                  <small>网格排版 · 刊号</small>
                 </button>
                 <button class="studio-theme-btn" type="button" data-card-theme="aurora" aria-pressed="false">
-                  <strong>晨雾渐变</strong>
-                  <small>大气柔雾 · 磨砂浮卡</small>
+                  <strong>晨雾</strong>
+                  <small>柔雾渐变 · 卡片</small>
                 </button>
               </div>
             </div>
 
             <div id="quoteCardEditFields" class="studio-field">
-              <label class="studio-field-label" for="quoteCardQuoteInput">金句正文</label>
-              <textarea id="quoteCardQuoteInput" class="studio-textarea" maxlength="800" placeholder="输入或微调你想定格的句子…"></textarea>
-              <label class="studio-field-label" for="quoteCardNoteInput">我的批注（可选）</label>
-              <input id="quoteCardNoteInput" class="studio-input" type="text" maxlength="240" placeholder="写下一句此刻的想法…" autocomplete="off">
+              <label class="studio-field-label" for="quoteCardQuoteInput">摘录正文</label>
+              <textarea id="quoteCardQuoteInput" class="studio-textarea" maxlength="800" placeholder="输入或微调要保存的句子…"></textarea>
+              <label class="studio-field-label" for="quoteCardNoteInput">批注（可选）</label>
+              <input id="quoteCardNoteInput" class="studio-input" type="text" maxlength="240" placeholder="写下一句备注…" autocomplete="off">
+              <p id="quoteCardClipNotice" class="studio-clip-notice hidden" role="status"></p>
               <label class="studio-toggle-row">
                 <input id="quoteCardMetaToggle" type="checkbox" checked>
                 <span>显示文章标题、来源与日期</span>
@@ -497,7 +500,7 @@
             </div>
 
             <div class="studio-actions">
-              <button id="quoteCardDownloadButton" type="button">保存高清 PNG</button>
+              <button id="quoteCardDownloadButton" type="button">保存 PNG</button>
               <button id="quoteCardCopyImageButton" class="ghost" type="button">复制图片</button>
               <button id="quoteCardCopyMarkdownButton" class="ghost" type="button">复制 Markdown 引文</button>
             </div>

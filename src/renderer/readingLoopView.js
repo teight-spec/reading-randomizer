@@ -43,7 +43,18 @@
     if (view.bound) return;
     view.bound = true;
     const scrollElement = view.elements.scrollElement;
-    scrollElement?.addEventListener("scroll", () => evaluateCloseout(), { passive: true });
+    let scrollRaf = 0;
+    scrollElement?.addEventListener("scroll", () => {
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        if (scrollRaf) return;
+        scrollRaf = window.requestAnimationFrame(() => {
+          scrollRaf = 0;
+          evaluateCloseout();
+        });
+      } else {
+        evaluateCloseout();
+      }
+    }, { passive: true });
     view.elements.inviteAccept?.addEventListener("click", () => {
       view.options.onAcceptInvite?.();
     });
@@ -60,6 +71,16 @@
         );
       }
       view.options.onResolveBookmark?.({ action: "view" });
+    });
+    document.getElementById("readingBookmarkDismiss")?.addEventListener("click", () => {
+      view.options.onResolveBookmark?.({ action: "dismiss" });
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && view.activeBookmark && view.elements.bookmark &&
+          !view.elements.bookmark.classList.contains("hidden")) {
+        event.preventDefault();
+        view.options.onResolveBookmark?.({ action: "dismiss" });
+      }
     });
     bindBookmarkSwipe();
   }

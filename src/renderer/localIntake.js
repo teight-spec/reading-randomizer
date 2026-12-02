@@ -1,6 +1,6 @@
 (() => {
   const LIMIT = 200_000;
-  let ui, find, localReader, options = {}, pending = false, saved, draft;
+  let ui, find, localReader, options = {}, pending = false, saved, draft, opener = null;
   const el = name => document.getElementById(name);
 
   function setError(message, input) {
@@ -17,7 +17,10 @@
   }
 
   function show() {
-    if (!ui.dialog.open) ui.dialog.showModal();
+    if (!ui.dialog.open) {
+      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      ui.dialog.showModal();
+    }
   }
 
   function showForm() {
@@ -127,6 +130,13 @@
         localReader = null;
         ui.prose.replaceChildren();
         draft = saved = null;
+        const target = opener;
+        opener = null;
+        const focused = document.activeElement;
+        if (target?.isConnected && target.getClientRects?.().length &&
+            (!focused || focused === document.body || focused === document.documentElement)) {
+          target.focus({ preventScroll: true });
+        }
       });
       ui.close.addEventListener("click", () => ui.dialog.close());
       ui.compose.addEventListener("submit", (event) => { event.preventDefault(); preview(); });

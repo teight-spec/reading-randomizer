@@ -699,8 +699,29 @@
     configured: false,
     options: {},
     model: null,
-    elements: {}
+    elements: {},
+    opener: null,
+    previewRaf: 0
   };
+
+  function focusableInside(root) {
+    if (!root) return [];
+    return [...root.querySelectorAll(
+      'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+    )].filter((el) => !el.closest(".hidden") && el.offsetParent !== null);
+  }
+
+  function schedulePreview() {
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      renderPreview();
+      return;
+    }
+    if (studioState.previewRaf) return;
+    studioState.previewRaf = window.requestAnimationFrame(() => {
+      studioState.previewRaf = 0;
+      renderPreview();
+    });
+  }
 
   function configure(options = {}) {
     studioState.options = options;
@@ -716,6 +737,7 @@
       quoteFields: $("quoteCardEditFields"),
       quoteInput: $("quoteCardQuoteInput"),
       noteInput: $("quoteCardNoteInput"),
+      clipNotice: $("quoteCardClipNotice"),
       metaToggle: $("quoteCardMetaToggle"),
       themes: $("quoteCardThemes"),
       downloadBtn: $("quoteCardDownloadButton"),
@@ -742,12 +764,12 @@
     e.quoteInput?.addEventListener("input", () => {
       if (!studioState.model || studioState.model.mode !== "quote") return;
       studioState.model.quote = e.quoteInput.value;
-      renderPreview();
+      schedulePreview();
     });
     e.noteInput?.addEventListener("input", () => {
       if (!studioState.model || studioState.model.mode !== "quote") return;
       studioState.model.note = e.noteInput.value;
-      renderPreview();
+      schedulePreview();
     });
     e.metaToggle?.addEventListener("change", () => {
       if (!studioState.model || studioState.model.mode !== "quote") return;
@@ -758,9 +780,24 @@
     e.copyImgBtn?.addEventListener("click", () => copyImage());
     e.copyMdBtn?.addEventListener("click", () => copyMarkdown());
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && isOpen()) {
+      if (!isOpen()) return;
+      if (event.key === "Escape") {
         event.preventDefault();
         close();
+        return;
+      }
+      if (event.key === "Tab") {
+        const items = focusableInside(e.modal);
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (event.shiftKey && (document.activeElement === first || !e.modal.contains(document.activeElement))) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     });
   }
@@ -779,11 +816,12 @@
     configure(studioState.options);
     const e = studioState.elements;
     if (!e.modal) return;
+    studioState.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     studioState.model = buildQuoteCardModel({
       ...input,
       theme: input.theme || savedTheme()
     });
-    if (e.title) e.title.textContent = "金句海报工坊";
+    if (e.title) e.title.textContent = "摘录卡片";
     e.quoteFields?.classList.remove("hidden");
     e.copyMdBtn?.classList.remove("hidden");
     if (e.quoteInput) e.quoteInput.value = studioState.model.quote;
@@ -792,23 +830,36 @@
     syncThemeButtons();
     e.modal.classList.remove("hidden");
     renderPreview();
+    (e.quoteInput || e.close)?.focus({ preventScroll: true });
   }
 
   function openDnaCard(insights = {}) {
     configure(studioState.options);
     const e = studioState.elements;
     if (!e.modal) return;
+    studioState.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     studioState.model = buildDnaCardModel(insights, { theme: savedTheme() });
-    if (e.title) e.title.textContent = "我的阅读基因卡";
+    if (e.title) e.title.textContent = "阅读回顾卡片";
     e.quoteFields?.classList.add("hidden");
     e.copyMdBtn?.classList.add("hidden");
+    e.clipNotice?.classList.add("hidden");
     syncThemeButtons();
     e.modal.classList.remove("hidden");
     renderPreview();
+    (e.downloadBtn || e.close)?.focus({ preventScroll: true });
   }
 
   function close() {
+    if (studioState.previewRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(studioState.previewRaf);
+      studioState.previewRaf = 0;
+    }
     studioState.elements.modal?.classList.add("hidden");
+    const opener = studioState.opener;
+    studioState.opener = null;
+    if (opener?.isConnected && opener.getClientRects?.().length) {
+      opener.focus({ preventScroll: true });
+    }
   }
 
   function isOpen() {
@@ -824,9 +875,40 @@
     });
   }
 
+  function updateClipNotice() {
+    const notice = studioState.elements.clipNotice;
+    if (!notice) return;
+    if (!studioState.model || studioState.model.mode !== "quote") {
+      notice.classList.add("hidden");
+      notice.textContent = "";
+      return;
+    }
+    const canvas = studioState.elements.canvas;
+    const ctx = canvas?.getContext?.("2d");
+    if (!ctx) return;
+    const theme = CARD_THEMES[studioState.model.theme] || CARD_THEMES.paper;
+    ctx.font = `500 32px ${theme.quoteFont}`;
+    const quoteLines = wrapEditorialText(studioState.model.quote || "", 820, (t) => ctx.measureText(t).width);
+    ctx.font = `400 22px ${theme.metaFont}`;
+    const noteLines = studioState.model.note
+      ? wrapEditorialText(studioState.model.note, 780, (t) => ctx.measureText(t).width)
+      : [];
+    const clipped = [];
+    if (quoteLines.length > 14) clipped.push("正文超出 14 行");
+    if (noteLines.length > 5) clipped.push("批注超出 5 行");
+    if (clipped.length) {
+      notice.textContent = `内容较长（${clipped.join("、")}），超出部分不会出现在导出图片中。`;
+      notice.classList.remove("hidden");
+    } else {
+      notice.textContent = "";
+      notice.classList.add("hidden");
+    }
+  }
+
   function renderPreview() {
     if (!studioState.elements.canvas || !studioState.model) return;
     renderQuoteCardToCanvas(studioState.elements.canvas, studioState.model);
+    updateClipNotice();
   }
 
   function notify(message) {

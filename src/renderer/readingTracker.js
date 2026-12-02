@@ -24,9 +24,18 @@
     bind() {
       if (this.bound || !this.scrollElement) return;
       this.bound = true;
+      let scrollRaf = 0;
       this.scrollElement.addEventListener("scroll", () => {
         this.recordInteraction();
-        this.updateScrollDepth();
+        if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+          if (scrollRaf) return;
+          scrollRaf = window.requestAnimationFrame(() => {
+            scrollRaf = 0;
+            this.updateScrollDepth();
+          });
+        } else {
+          this.updateScrollDepth();
+        }
       }, { passive: true });
       for (const name of ["wheel", "touchmove", "pointerdown"]) {
         this.scrollElement.addEventListener(name, (event) => {

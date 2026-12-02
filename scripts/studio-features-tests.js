@@ -1,4 +1,4 @@
-module.exports = function registerConsumerEditionTests({ test, fs, path, assert, os }) {
+module.exports = function registerStudioFeatureTests({ test, fs, path, assert, os }) {
   test("readingInsights computes consecutive streak, gap reset, longest streak, and 30-day heatmap", () => {
     const { computeStreakAndHeatmap, shiftDayKey } = require("../src/main/services/readingInsights");
     const { dayKey } = require("../src/main/services/readingLoopState");
@@ -338,9 +338,9 @@ module.exports = function registerConsumerEditionTests({ test, fs, path, assert,
     } finally { w.close(); }
   });
 
-  test("consumer edition HTML and CSS preserve strict CSP, zero external URLs, and all entry points", async () => {
+  test("studio HTML and CSS preserve strict CSP, zero external URLs, and all entry points", async () => {
     const html = await fs.readFile(path.join(__dirname, "../src/renderer/index.html"), "utf8");
-    const css = await fs.readFile(path.join(__dirname, "../src/renderer/consumer-studio.css"), "utf8");
+    const css = await fs.readFile(path.join(__dirname, "../src/renderer/reader-studio.css"), "utf8");
 
     assert.match(html, /script-src 'self'; style-src 'self'/);
     assert.doesNotMatch(html, /<style[\s>]/i);
@@ -367,6 +367,31 @@ module.exports = function registerConsumerEditionTests({ test, fs, path, assert,
     ];
     for (const id of requiredIds) {
       assert.equal(html.includes(`id="${id}"`), true, `missing expected id="${id}" in index.html`);
+    }
+    assert.equal(html.includes('class="skip-link"'), true, "missing skip link in index.html");
+  });
+
+  test("renderer stylesheets enforce visible focus, reduced motion, clickable status actions, and offline assets", async () => {
+    const rendererDir = path.join(__dirname, "../src/renderer");
+    const stylesCss = await fs.readFile(path.join(rendererDir, "styles.css"), "utf8");
+    const refinedCss = await fs.readFile(path.join(rendererDir, "refined.css"), "utf8");
+    const cssFiles = (await fs.readdir(rendererDir)).filter((name) => name.endsWith(".css"));
+
+    for (const selector of [
+      "a:focus-visible",
+      "button:focus-visible",
+      "input:focus-visible",
+      "select:focus-visible",
+      "textarea:focus-visible",
+      "summary:focus-visible"
+    ]) {
+      assert.equal(stylesCss.includes(selector), true, `missing ${selector} in styles.css`);
+    }
+    assert.match(stylesCss, /prefers-reduced-motion:\s*reduce/);
+    assert.match(refinedCss, /\.status\.visible\s*\{[^}]*pointer-events:\s*auto/);
+    for (const file of cssFiles) {
+      const content = await fs.readFile(path.join(rendererDir, file), "utf8");
+      assert.doesNotMatch(content, /https?:\/\//i, `${file} must not reference external URLs`);
     }
   });
 };

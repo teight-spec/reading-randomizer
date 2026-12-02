@@ -15,7 +15,7 @@
     "verify": "npm run check && npm test",
     "test:local-reader-desktop": "electron scripts/reread-desktop-check.js",
     "test:local-reader-continuation": "node scripts/reread-continuation-check.js",
-    "test:consumer-desktop": "electron scripts/consumer-desktop-check.js",
+    "test:studio-desktop": "electron scripts/studio-desktop-check.js",
     "test:first-value-desktop": "node scripts/first-value-desktop-check.js",
     "pack:mac": "node scripts/build-macos.js dir",
     "dist:mac": "node scripts/build-macos.js installer",

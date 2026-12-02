@@ -1650,7 +1650,7 @@ require("./local-rereading-ui-tests")({test,fs,path,assert,os});
 require("./local-rereading-tests")({test,fs,path,assert,os});
 require("./reliability-fix-tests")({ test, fs, path, assert, os });
 require("./audit-fixes-tests")({ test, fs, path, assert, os });
-require("./consumer-edition-tests")({ test, fs, path, assert, os });
+require("./studio-features-tests")({ test, fs, path, assert, os });
 
 (async () => {
   for (const item of tests) {

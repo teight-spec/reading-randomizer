@@ -97,7 +97,7 @@ const required = [
   "src/main/services/readingInsights.js",
   "src/renderer/quoteCardStudio.js",
   "src/renderer/voiceReader.js",
-  "src/renderer/consumer-studio.css"
+  "src/renderer/reader-studio.css"
 ];
 
 let ok = true;

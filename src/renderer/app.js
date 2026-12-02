@@ -548,11 +548,15 @@ function bindEvents() {
     armResumeTimer();
   });
   document.addEventListener("pointerdown", recordQuickTranslateInput, true);
-  document.addEventListener("pointerup", recordQuickTranslateInput, true);
-  document.addEventListener("keyup", recordQuickTranslateInput, true);
+  document.addEventListener("pointerup", (event) => {
+    recordQuickTranslateInput(event);
+    handleReaderSelectionEvent(event);
+  }, true);
+  document.addEventListener("keyup", (event) => {
+    recordQuickTranslateInput(event);
+    handleReaderSelectionEvent(event);
+  }, true);
   document.addEventListener("selectionchange", handleSelectionChange);
-  document.addEventListener("keyup", handleReaderSelectionEvent);
-  document.addEventListener("pointerup", handleReaderSelectionEvent);
   elements.drawer?.addEventListener("close", () => {
     if (elements.drawer.open) return;
     const target = state.drawerOpener;
@@ -564,7 +568,11 @@ function bindEvents() {
         !elements.drawer.contains(focused)) return;
     if (target?.isConnected && target.getClientRects().length) target.focus();
   });
-  elements.searchInput.addEventListener("input", renderLibraryView);
+  let searchTimer = null;
+  elements.searchInput.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => renderLibraryView(), 120);
+  });
   elements.translationConsentInput?.addEventListener("change", () => {
     runAction("privacy:translationConsent", saveTranslationConsent);
   });
@@ -579,80 +587,88 @@ function handleDocumentClick(event) {
   }
 
   if (button.id === "keepQueuedCopy") { runAction("reading:keepQueueCopy", keepCurrentQueueCopy); return; }
-  if (button === elements.nextButton) runAction("reading:skip", requestLoopSkip);
-  if (button === elements.saveAndNextButton) runAction("reading:saveAndSkip", saveCurrentAndSkip);
-  if (button === elements.readLaterButton) runAction("reading:saveLater", toggleReadLater);
-  if (button === elements.todayButton) runAction("reading:today", returnToToday);
-  if (button === elements.libraryButton) runAction("library:open", openLibraryView);
-  if (button === elements.closeLibraryButton) showReader();
-  if (button.id === "readerLayoutButton") openDrawer("sources", button);
-  if (button === elements.libraryManageButton) openDrawer("sources", button);
-  if (button === elements.knowledgeButton) runAction("knowledge:toggle", toggleKnowledgeView);
-  if (button === elements.shelfButton) runAction("shelf:open", openShelfView);
-  if (button === elements.closeShelfButton) runAction("reading:today", returnToToday);
-  if (button.dataset.shelfReturn) runAction("shelf:back", returnToQueue);
-  if (button.dataset.queueCapture) window.QueueCapture?.open(button);
-  if (button === elements.insightsButton || button === elements.sidebarStreakPill) runAction("insights:open", openInsightsView);
-  if (button === elements.closeInsightsButton) showReader();
-  if (button === elements.generateDnaCardButton) openReadingDnaCard();
-  if (button === elements.listenButton) window.VoiceReader?.toggle?.(elements.readerArticle);
-  if (button === elements.quoteCardButton) openQuoteCardFromReader();
-  if (button === elements.quickTranslateCardButton) openQuoteCardFromQuickTranslate();
-  if (button === elements.readingBookmarkCard) openQuoteCardFromBookmark();
-  if (button === elements.zenModeButton) toggleZenMode();
-  if (button === elements.zenExitButton) setZenMode(false);
-  if (button === elements.sourceManagerButton) openDrawer("sources", button);
-  if (button === elements.originalButton) runAction("article:openOriginal", openOriginal);
-  if (button === elements.aiSettingsButton) openDrawer("ai");
-  if (button.id === "settingsBackButton") openDrawer("sources");
-  if (button.dataset.localIntake === "sample") window.LocalIntake.sample();
-  if (button.dataset.localIntake === "compose") window.LocalIntake.open();
-  if (button.dataset.libraryBackup) window.LibraryBackup?.open(button);
-  if (button === elements.onboardingStartButton) runAction("onboarding:chooseBookmarks", chooseWelcomeBookmarks);
-  if (button.id === "onboardingPacksButton") setOnboardingStep(3);
-  if (button.dataset.onboardingBack === "true") setOnboardingStep(1);
-  if (button === elements.onboardingSkipButton) runAction("onboarding:skip", skipOnboarding);
-  if (button === elements.onboardingFoldersNextButton) runAction("onboarding:folders", advanceFromFolderStep);
-  if (button === elements.onboardingFoldersCancelButton) showReader();
-  if (button === elements.onboardingFinishButton) runAction("onboarding:finish", finishOnboarding);
-  if (button === elements.resumeContinueButton) runAction("reading:resume", continueResume);
-  if (button === elements.resumeFreshButton) runAction("reading:fresh", dismissResumeAndReadNew);
-  if (button.id === "openMirrorButton") runAction("article:openArchive", openNextBypass);
-  if (button.id === "removeFailedShelfButton") runAction("shelf:removeFailed", removeFailedShelfArticle);
-  if (button.id === "backToShelfButton") runAction("shelf:back", openShelfView);
+  if (button === elements.nextButton) { runAction("reading:skip", requestLoopSkip); return; }
+  if (button === elements.saveAndNextButton) { runAction("reading:saveAndSkip", saveCurrentAndSkip); return; }
+  if (button === elements.readLaterButton) { runAction("reading:saveLater", toggleReadLater); return; }
+  if (button === elements.todayButton) { runAction("reading:today", returnToToday); return; }
+  if (button === elements.libraryButton) { runAction("library:open", openLibraryView); return; }
+  if (button === elements.closeLibraryButton) { showReader(); return; }
+  if (button.id === "readerLayoutButton") { openDrawer("sources", button); return; }
+  if (button === elements.libraryManageButton) { openDrawer("sources", button); return; }
+  if (button === elements.knowledgeButton) { runAction("knowledge:toggle", toggleKnowledgeView); return; }
+  if (button === elements.shelfButton) { runAction("shelf:open", openShelfView); return; }
+  if (button === elements.closeShelfButton) { runAction("reading:today", returnToToday); return; }
+  if (button.dataset.shelfReturn) { runAction("shelf:back", returnToQueue); return; }
+  if (button.dataset.queueCapture) { window.QueueCapture?.open(button); return; }
+  if (button === elements.insightsButton || button === elements.sidebarStreakPill) { runAction("insights:open", openInsightsView); return; }
+  if (button === elements.closeInsightsButton) { showReader(); return; }
+  if (button === elements.generateDnaCardButton) { openReadingDnaCard(); return; }
+  if (button === elements.listenButton) { window.VoiceReader?.toggle?.(elements.readerArticle); return; }
+  if (button === elements.quoteCardButton) { openQuoteCardFromReader(); return; }
+  if (button === elements.quickTranslateCardButton) { openQuoteCardFromQuickTranslate(); return; }
+  if (button === elements.readingBookmarkCard) { openQuoteCardFromBookmark(); return; }
+  if (button === elements.zenModeButton) { toggleZenMode(); return; }
+  if (button === elements.zenExitButton) { setZenMode(false); return; }
+  if (button === elements.sourceManagerButton) { openDrawer("sources", button); return; }
+  if (button === elements.originalButton) { runAction("article:openOriginal", openOriginal); return; }
+  if (button === elements.aiSettingsButton) { openDrawer("ai"); return; }
+  if (button.id === "settingsBackButton") { openDrawer("sources"); return; }
+  if (button.dataset.localIntake === "sample") { window.LocalIntake.sample(); return; }
+  if (button.dataset.localIntake === "compose") { window.LocalIntake.open(); return; }
+  if (button.dataset.libraryBackup) { window.LibraryBackup?.open(button); return; }
+  if (button === elements.onboardingStartButton) { runAction("onboarding:chooseBookmarks", chooseWelcomeBookmarks); return; }
+  if (button.id === "onboardingPacksButton") { setOnboardingStep(3); return; }
+  if (button.dataset.onboardingBack === "true") { setOnboardingStep(1); return; }
+  if (button === elements.onboardingSkipButton) { runAction("onboarding:skip", skipOnboarding); return; }
+  if (button === elements.onboardingFoldersNextButton) { runAction("onboarding:folders", advanceFromFolderStep); return; }
+  if (button === elements.onboardingFoldersCancelButton) { showReader(); return; }
+  if (button === elements.onboardingFinishButton) { runAction("onboarding:finish", finishOnboarding); return; }
+  if (button === elements.resumeContinueButton) { runAction("reading:resume", continueResume); return; }
+  if (button === elements.resumeFreshButton) { runAction("reading:fresh", dismissResumeAndReadNew); return; }
+  if (button.id === "openMirrorButton") { runAction("article:openArchive", openNextBypass); return; }
+  if (button.id === "removeFailedShelfButton") { runAction("shelf:removeFailed", removeFailedShelfArticle); return; }
+  if (button.id === "backToShelfButton") { runAction("shelf:back", openShelfView); return; }
+  if (button.id === "retryLibraryButton") { runAction("library:retry", refreshSites); return; }
+  if (button.id === "retryShelfButton") { runAction("shelf:retry", refreshShelf); return; }
+  if (button.id === "retryInsightsButton") { runAction("insights:retry", refreshInsights); return; }
   if (button.id === "undoReadLaterButton") {
     const undo = state.undoReadLater;
     state.undoReadLater = null;
     if (undo) runAction("shelf:undo", undo);
+    return;
   }
-  if (button === elements.closeDrawerButton) closeDrawer();
-  if (button === elements.importChromeButton) runAction("sites:importChrome", importChromeSites);
-  if (button === elements.clearCacheButton) runAction("maintenance:clearCache", clearBrowserCache);
-  if (button === elements.clearGroqApiKeyButton) runAction("knowledge:clearApiKey", clearGroqApiKey);
+  if (button === elements.closeDrawerButton) { closeDrawer(); return; }
+  if (button === elements.importChromeButton) { runAction("sites:importChrome", importChromeSites); return; }
+  if (button === elements.clearCacheButton) { runAction("maintenance:clearCache", clearBrowserCache); return; }
+  if (button === elements.clearGroqApiKeyButton) { runAction("knowledge:clearApiKey", clearGroqApiKey); return; }
   if (button.dataset.readerStep) {
     if (button.dataset.readerStep === "font-minus") adjustReaderFont(-1);
-    if (button.dataset.readerStep === "font-plus") adjustReaderFont(1);
-    if (button.dataset.readerStep === "width-minus") adjustReaderWidth(-80);
-    if (button.dataset.readerStep === "width-plus") adjustReaderWidth(80);
+    else if (button.dataset.readerStep === "font-plus") adjustReaderFont(1);
+    else if (button.dataset.readerStep === "width-minus") adjustReaderWidth(-80);
+    else if (button.dataset.readerStep === "width-plus") adjustReaderWidth(80);
+    return;
   }
-  if (button === elements.closeQuickTranslateButton) closeQuickTranslate({ explicit: true });
-  if (button === elements.pinTranslateButton) toggleTranslatePin();
-  if (button && button.id === "readingMarkSave") runAction("reading:saveMark", saveReadingMark);
+  if (button === elements.closeQuickTranslateButton) { closeQuickTranslate({ explicit: true }); return; }
+  if (button === elements.pinTranslateButton) { toggleTranslatePin(); return; }
+  if (button.id === "readingMarkSave") { runAction("reading:saveMark", saveReadingMark); return; }
 
   if (button.dataset.libraryFolder !== undefined) {
     state.selectedLibraryFolder = button.dataset.libraryFolder;
     renderLibraryView();
+    return;
   }
-  if (button.dataset.siteAction) runAction(`site:${button.dataset.siteAction}`, () => handleSiteAction(button));
-  if (button.dataset.sourceAction) runAction(`source:${button.dataset.sourceAction}`, () => handleSourceAction(button));
-  if (button.dataset.bypassAction) runAction(`bypass:${button.dataset.bypassAction}`, () => handleBypassAction(button));
-  if (button.dataset.shelfTab) setShelfTab(button.dataset.shelfTab);
-  if (button.dataset.shelfAction) runAction(`shelf:${button.dataset.shelfAction}`, () => handleShelfAction(button));
+  if (button.dataset.siteAction) { runAction(`site:${button.dataset.siteAction}`, () => handleSiteAction(button)); return; }
+  if (button.dataset.sourceAction) { runAction(`source:${button.dataset.sourceAction}`, () => handleSourceAction(button)); return; }
+  if (button.dataset.bypassAction) { runAction(`bypass:${button.dataset.bypassAction}`, () => handleBypassAction(button)); return; }
+  if (button.dataset.shelfTab) { setShelfTab(button.dataset.shelfTab); return; }
+  if (button.dataset.shelfAction) { runAction(`shelf:${button.dataset.shelfAction}`, () => handleShelfAction(button)); return; }
   if (button.dataset.nextReadingAction) {
     runAction(`reading:${button.dataset.nextReadingAction}`, () => handleNextReadingNoticeAction(button));
+    return;
   }
   if (button.dataset.themeChoice) {
     setReaderTheme(button.dataset.themeChoice);
+    return;
   }
   if (button.dataset.recallAction) {
     runAction(`insights:${button.dataset.recallAction}`, () => handleRecallAction(button));
@@ -1153,6 +1169,7 @@ function renderReaderArticle(article, resume = null) {
   state.currentArticleMinutes = readingMinutes;
   updateRemainingReadingTime(0, false);
   resetReaderScroll();
+  elements.readerArticle.removeAttribute("aria-busy");
   elements.readerArticle.classList.add("editorial-paper");
   elements.readerArticle.innerHTML = `
     <div class="article-eyebrow">${state.queuedReading ? "稍后读" : "今日精选"} · ${escapeHtml(hostname)}</div>
@@ -1160,7 +1177,7 @@ function renderReaderArticle(article, resume = null) {
     <div class="reader-meta">
       ${article.byline ? `<span>${escapeHtml(article.byline)}</span>` : ""}
       ${article.publishedAt ? `<span>${new Date(article.publishedAt).toLocaleDateString("zh-CN")}</span>` : ""}
-      <span>${readingMinutes} 分钟</span>
+      <span>约 ${readingMinutes} 分钟</span>
     </div>
     <div class="document-prose">${article.content}</div>
     ${state.queuedReading ? '<footer class="queued-reader-end"><button class="ghost" data-shelf-return="true" type="button">返回稍后读</button></footer>' : ""}
@@ -1485,6 +1502,15 @@ async function refreshSites() {
     if (state.selectedLibraryFolder && !selectedFolderExists) state.selectedLibraryFolder = "";
     renderLibraryView();
   } catch (error) {
+    if (elements.libraryStats) elements.libraryStats.textContent = "未能加载来源列表。";
+    if (elements.siteTree) {
+      elements.siteTree.innerHTML = `
+        <div class="insights-state-box" role="alert">
+          <span>加载来源失败：${escapeHtml(error.message || "未知错误")}</span>
+          <button id="retryLibraryButton" class="ghost" type="button">重试</button>
+        </div>
+      `;
+    }
     setStatus(`加载来源失败：${error.message}`);
   }
 }
@@ -1520,21 +1546,24 @@ function renderLibraryView() {
 
 function renderReaderLoading() {
   resetReaderScroll();
+  elements.readerArticle.setAttribute("aria-busy", "true");
   elements.readerArticle.innerHTML = `
-    <div class="article-skeleton">
-      <div class="skeleton title"></div>
-      <div class="skeleton meta"></div>
-      <div class="skeleton line"></div>
-      <div class="skeleton line wide"></div>
-      <div class="skeleton line"></div>
-      <div class="skeleton image"></div>
-      <div class="skeleton line wide"></div>
-      <div class="skeleton line"></div>
+    <div class="article-skeleton" role="status" aria-live="polite">
+      <p class="article-loading-label">正在加载正文…</p>
+      <div class="skeleton title" aria-hidden="true"></div>
+      <div class="skeleton meta" aria-hidden="true"></div>
+      <div class="skeleton line" aria-hidden="true"></div>
+      <div class="skeleton line wide" aria-hidden="true"></div>
+      <div class="skeleton line" aria-hidden="true"></div>
+      <div class="skeleton image" aria-hidden="true"></div>
+      <div class="skeleton line wide" aria-hidden="true"></div>
+      <div class="skeleton line" aria-hidden="true"></div>
     </div>
   `;
 }
 
 function renderEmptyLibrary(message) {
+  elements.readerArticle?.removeAttribute("aria-busy");
   window.VoiceReader?.stop?.({ silent: true });
   state.currentSite = null;
   state.currentArticle = null;
@@ -2115,19 +2144,31 @@ function updateReadLaterButton() {
 
 async function refreshShelf() {
   if (!window.readerApi.listShelf) return;
-  const shelf = await window.readerApi.listShelf();
-  state.shelf = {
-    later: shelf.later || [],
-    recent: shelf.recent || []
-  };
-  state.savedLaterUrls = new Set(state.shelf.later.map((item) => item.articleUrl));
-  const count = state.shelf.later.length;
-  if (elements.shelfBadge) {
-    elements.shelfBadge.textContent = String(count);
-    elements.shelfBadge.classList.toggle("hidden", count <= 0);
+  try {
+    const shelf = await window.readerApi.listShelf();
+    state.shelf = {
+      later: shelf.later || [],
+      recent: shelf.recent || []
+    };
+    state.savedLaterUrls = new Set(state.shelf.later.map((item) => item.articleUrl));
+    const count = state.shelf.later.length;
+    if (elements.shelfBadge) {
+      elements.shelfBadge.textContent = String(count);
+      elements.shelfBadge.classList.toggle("hidden", count <= 0);
+    }
+    updateReadLaterButton();
+    if (isShelfOpen()) renderShelf();
+  } catch (error) {
+    if (isShelfOpen() && elements.shelfList) {
+      elements.shelfList.innerHTML = `
+        <div class="insights-state-box" role="alert">
+          <span>未能读取稍后读列表：${escapeHtml(error.message || "未知错误")}</span>
+          <button id="retryShelfButton" class="ghost" type="button">重试</button>
+        </div>
+      `;
+    }
+    setStatus(`加载稍后读失败：${error.message}`);
   }
-  updateReadLaterButton();
-  if (isShelfOpen()) renderShelf();
 }
 
 async function toggleReadLater() {
@@ -2954,7 +2995,7 @@ async function resolveReadingBookmark(payload = {}) {
   await applyLoopResult(result);
 }
 
-/* ---------- Consumer Edition: Themes, Zen Mode, Quote Cards & Insights ---------- */
+/* Themes, zen mode, quote cards, and reading insights */
 
 function isValidReaderTheme(themeId) {
   return themeId === "paper" || themeId === "sepia" || themeId === "dusk" || themeId === "ink";
@@ -2996,6 +3037,10 @@ function setZenMode(enabled) {
   const active = Boolean(enabled);
   state.zenMode = active;
   document.body.classList.toggle("is-zen-mode", active);
+  const sidebar = document.querySelector(".source-sidebar");
+  const topbar = document.querySelector(".topbar");
+  if (sidebar) sidebar.inert = active;
+  if (topbar) topbar.inert = active;
   if (elements.zenModeButton) {
     elements.zenModeButton.classList.toggle("is-active", active);
     elements.zenModeButton.setAttribute("aria-pressed", active ? "true" : "false");
@@ -3099,11 +3144,29 @@ function isInsightsOpen() {
 
 async function refreshInsights() {
   if (!window.readerApi?.getReadingInsights) return null;
-  const insights = await window.readerApi.getReadingInsights();
-  state.insights = insights;
-  updateSidebarInsights(insights);
-  if (isInsightsOpen()) renderInsightsView();
-  return insights;
+  if (isInsightsOpen() && !state.insights && elements.recallCardSlot && elements.readingDnaContent) {
+    elements.recallCardSlot.innerHTML = `<div class="insights-state-box" role="status">正在读取重温记录…</div>`;
+    elements.readingDnaContent.innerHTML = `<div class="insights-state-box" role="status">正在汇总本地阅读统计…</div>`;
+  }
+  try {
+    const insights = await window.readerApi.getReadingInsights();
+    if (!insights) throw new Error("未获取到阅读统计数据");
+    state.insights = insights;
+    updateSidebarInsights(insights);
+    if (isInsightsOpen()) renderInsightsView();
+    return insights;
+  } catch (error) {
+    if (isInsightsOpen() && elements.recallCardSlot && elements.readingDnaContent) {
+      elements.recallCardSlot.innerHTML = `
+        <div class="insights-state-box" role="alert">
+          <span>未能加载今日重温：${escapeHtml(error.message || "未知错误")}</span>
+          <button id="retryInsightsButton" class="ghost" type="button">重试</button>
+        </div>
+      `;
+      elements.readingDnaContent.innerHTML = `<div class="insights-state-box">暂时无法读取本地统计。</div>`;
+    }
+    return null;
+  }
 }
 
 function updateSidebarInsights(insights) {
@@ -3117,7 +3180,7 @@ function updateSidebarInsights(insights) {
   const readToday = Boolean(insights.streak?.readToday);
   if (elements.sidebarStreakText) {
     elements.sidebarStreakText.textContent = streak > 0
-      ? `🔥 连续 ${streak} 天`
+      ? `连续 ${streak} 天`
       : "开启今日阅读";
   }
   if (elements.sidebarStreakPill) {
@@ -3258,7 +3321,7 @@ function renderInsightsView() {
         <span class="dna-stat-sub">划线摘录与批注</span>
       </div>
       <div class="dna-stat-card">
-        <span class="dna-stat-label">累计字数</span>
+        <span class="dna-stat-label">累计字数（估算）</span>
         <strong class="dna-stat-value">${formatInsightsWords(milestones.totalWords)}</strong>
         <span class="dna-stat-sub">活跃阅读 ${streak.activeDaysTotal || 0} 天</span>
       </div>
@@ -3306,12 +3369,11 @@ function renderInsightsView() {
               </div>
             `).join("")}
           </div>
-        ` : `<p class="recall-meta">完整读完几篇文章后，这里会呈现你的信息食谱分布。</p>`}
+        ` : `<p class="recall-meta">完整读完几篇文章后，这里会展示你的常读来源分布。</p>`}
       </section>
     </div>
   `;
 
-  // Apply bar widths via CSSOM (strict CSP: zero inline style="..." attributes in HTML).
   topSites.forEach((site, idx) => {
     const bar = elements.readingDnaContent.querySelector(`[data-bar-index="${idx}"]`);
     if (bar) {
