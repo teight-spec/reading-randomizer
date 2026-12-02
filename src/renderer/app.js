@@ -2307,7 +2307,11 @@ async function keepCurrentQueueCopy() {
     reading.kept = true;
     button.textContent = "已收进知识库";
     button.setAttribute("aria-disabled", "true");
-    showToast(result.created ? "这份正文已收进知识库，可随备份带走。" : "这份正文已在知识库，重读位置未变。");
+    showToast(!result.created
+      ? "这份正文已在知识库，重读位置未变。"
+      : result.placeKept
+        ? "正文和续读位置已收进知识库。"
+        : "正文已收进知识库，未保存续读位置。");
     await refreshIssueNumber();
   } finally {
     reading.keeping = false;

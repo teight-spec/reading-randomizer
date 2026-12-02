@@ -388,11 +388,13 @@ async function main() {
 
     stage = "intentionally capture, read, and return offline";
     const queuedTitle = "港口潮位日记", queuedLine = "第 44 段的灯已经熄灭";
+    const ambiguousLine = "海风停下，窗边只听得见潮声。".repeat(9);
     const requests = [];
     queueFixtureServer = createServer((request, response) => {
       requests.push(request.url);
-      if (request.url !== "/tidal-journal") { response.writeHead(404); response.end(); return; }
+      if (!["/tidal-journal", "/repeated-refrain"].includes(request.url)) { response.writeHead(404); response.end(); return; }
       const paragraphs = Array.from({ length: 86 }, (_, i) =>
+        request.url === "/repeated-refrain" && [20, 30].includes(i) ? `<p>${ambiguousLine}</p>` :
         `<p>${i === 43 ? queuedLine : `第 ${i+1} 段记录潮汐`}，码头另一侧的灯还是亮的。我们把这一页和日期一同记下，等海风从水面吹过，再听到小船缓慢划过岸边的声音。${i === 31 ? "潮汐过后，岸边出现一行新的刻度。".repeat(7) : ""}</p>`
       ).join("\n");
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -403,6 +405,7 @@ async function main() {
     await once(queueFixtureServer, "listening");
     const link = `http://127.0.0.1:${queueFixtureServer.address().port}/tidal-journal`;
     const coldLink = "https://queue-unavailable.invalid/missing";
+    const ambiguousLink = new URL("/repeated-refrain", link).href;
     const queueProfile = path.join(root, "queue-profile");
     await fs.mkdir(queueProfile, { mode: 0o700 });
     const intent = open(queueProfile);
@@ -521,13 +524,43 @@ async function main() {
     await page.press("Enter", "Enter", 13);
     await page.wait("explicit offline keep acknowledged in the queue reader",
       "document.querySelector('#keepQueuedCopy').getAttribute('aria-disabled')==='true' && document.body.classList.contains('is-queued-reading')");
+    assert.equal(await page.js("document.querySelector('#status').textContent"), "正文和续读位置已收进知识库。");
     assert.equal((await page.js("window.readerApi.getKnowledgeStats()")).total, 1);
     assert.equal(await page.js("window.readerApi.getResumeOffer()"), null);
     assert.deepEqual(requests, ["/tidal-journal"], "keeping the copy never refetches");
+
+    stage = "a repeated passage saves the downloaded body without claiming a place";
+    await page.command("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await page.click("#returnFromQueued");
+    await page.wait("back in the queue", "document.activeElement.dataset.shelfAction==='open'");
+    await capture(ambiguousLink, "重复的潮声", '#shelfView [data-queue-capture]');
+    await openQueued(ambiguousLink);
+    await page.wait("article with two identical passages", `[...document.querySelectorAll('#readerArticle .document-prose p')]
+      .filter(p=>p.textContent===${JSON.stringify(ambiguousLine)}).length===2`);
+    const ambiguousPlace = await page.js(`(async () => {
+      const scroller=document.querySelector('#readerModeView'), prose=scroller.querySelector('.document-prose');
+      const paragraph=[...prose.querySelectorAll('p')].find(p=>p.textContent===${JSON.stringify(ambiguousLine)});
+      scroller.scrollTo({top:scroller.scrollTop+paragraph.getBoundingClientRect().top-scroller.getBoundingClientRect().top+6,behavior:'instant'});
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      await window.ReaderProgressTracker.flush();
+      return window.ReadingAnchor.captureVisiblePassage(scroller,prose);
+    })()`);
+    assert.equal(ambiguousPlace?.passage, ambiguousLine, "exercise an ambiguous locator, not an absent one");
+    await page.command("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+    await page.click("#keepQueuedCopy");
+    await page.wait("body saved feedback distinguishes the missing place",
+      "document.querySelector('#status').classList.contains('visible') && document.querySelector('#status').textContent==='正文已收进知识库，未保存续读位置。'");
+    assert.deepEqual(requests, ["/tidal-journal", "/repeated-refrain"], "neither keep refetches");
     await quit(queueAgain);
     const keptDb = new KnowledgeDatabase(queueProfile);
     try {
-      const copy = keptDb.getQueuedCopy(link), kept = [...keptDb.iteratePortableArticles()];
+      const copy = keptDb.getQueuedCopy(link), all = [...keptDb.iteratePortableArticles()];
+      assert.equal(all.length, 2);
+      const ambiguous = all.find(row => row.sourceUrl === ambiguousLink);
+      assert.equal(ambiguous?.text, keptDb.getQueuedCopy(ambiguousLink).readerArticle.textContent);
+      assert.equal(ambiguous.offset, null, "no place invented for the library or backup");
+      assert.ok(keptDb.getReadingPosition(ambiguousLink)?.progressPercent > 0, "the offline queue retains its independent place");
+      const kept = all.filter(row => row.sourceUrl === link);
       assert.equal(kept.length, 1);
       assert.equal(kept[0].sourceUrl, link);
       assert.equal(kept[0].text, copy.readerArticle.textContent);
@@ -673,8 +706,9 @@ async function main() {
         localFixtureCharacters: dailyText.length, coldLookupMs, cachedQueryResultMs: lookupMs, ratios },
       portability: { fileExported: true, filePickerIntoCleanApp: true, invalidFileRejected: true, cancelDidNotWrite: true,
         findOriginalOffline: true, samePosition: true, duplicateDoesNotWrite: true, manualNativeSaveDialog: false },
-      intentionalQueue: { captureNoRequests: true, exactFirstGet: requests.length, inlineOfflineFailure: true,
-        persistedOfflineResume: true, explicitPortableKeep: true, didNotFinishDailyReading: true, firstOpenMs, offlineResumeMs } }, null, 2));
+      intentionalQueue: { captureNoRequests: true, exactFirstGet: requests.filter(p => p === "/tidal-journal").length, inlineOfflineFailure: true,
+        persistedOfflineResume: true, explicitPortableKeep: true, accurateKeepPlaceFeedback: true,
+        repeatedPassageQueuePlaceRetained: true, didNotFinishDailyReading: true, firstOpenMs, offlineResumeMs } }, null, 2));
   } catch (error) {
     for (const app of [...applications].slice(-2)) console.error(app.logs().slice(-4000));
     throw new Error(`${stage}: ${error.message}`, { cause: error });
