@@ -1,7 +1,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { writeJsonAtomic } = require("./jsonFile");
+const { backupCorruptedFile, createSerialQueue, writeJsonAtomic } = require("./jsonFile");
 const { TIME_ZONE, calendarDayDiff, dayKey } = require("./readingLoopState");
 const { normalizeUrl } = require("./knowledgeDatabase");
 
@@ -409,13 +409,7 @@ class ReadingInsightsService {
     this.knowledgeDatabase = knowledgeDatabase;
     this.readingLoopStore = readingLoopStore;
     this.historyStore = historyStore;
-    this.operationPromise = Promise.resolve();
-  }
-
-  enqueue(task) {
-    const operation = this.operationPromise.catch(() => {}).then(task);
-    this.operationPromise = operation.catch(() => {});
-    return operation;
+    this.enqueue = createSerialQueue();
   }
 
   loadReviewState() {
@@ -442,12 +436,7 @@ class ReadingInsightsService {
   }
 
   async recoverCorruptedState() {
-    const backupPath = `${this.filePath}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-    try {
-      await fs.rename(this.filePath, backupPath);
-    } catch {
-      // Best-effort backup.
-    }
+    await backupCorruptedFile(this.filePath);
     const fresh = createEmptyReviewState();
     await writeJsonAtomic(this.filePath, fresh).catch(() => {});
     return fresh;

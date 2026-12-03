@@ -72,6 +72,44 @@ test("site health store serializes concurrent records without losing events", as
   assert.equal((await store.getSiteHealth(site)).successRate, 0.5);
 });
 
+test("BypassRegistry serializes concurrent add, update, and delete mutations without losing writes", async () => {
+  const { BypassRegistry, DEFAULT_BYPASS_SOURCES } = require("../src/main/services/bypassRegistry");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "reader-bypass-concurrent-"));
+  const registry = new BypassRegistry(dir);
+  const defaultCount = DEFAULT_BYPASS_SOURCES.length;
+
+  const added = await Promise.all(
+    Array.from({ length: 12 }, (_, index) => registry.addSource({
+      name: `Mirror ${index}`,
+      template: `https://mirror-${index}.example.com/view?u={url}`
+    }))
+  );
+  assert.equal(DEFAULT_BYPASS_SOURCES.length, defaultCount);
+
+  const afterAdds = await registry.listSources();
+  assert.equal(afterAdds.length, defaultCount + 12);
+
+  await Promise.all([
+    ...added.slice(0, 6).map((source, index) => registry.updateSource(source.id, {
+      enabled: index % 2 === 0,
+      priority: 100 + index
+    })),
+    ...added.slice(6, 10).map((source) => registry.deleteSource(source.id))
+  ]);
+
+  const finalSources = await registry.listSources();
+  assert.equal(finalSources.length, defaultCount + 8);
+  for (let index = 0; index < 6; index += 1) {
+    const found = finalSources.find((item) => item.id === added[index].id);
+    assert.ok(found);
+    assert.equal(found.enabled, index % 2 === 0);
+    assert.equal(found.priority, 100 + index);
+  }
+  for (let index = 6; index < 10; index += 1) {
+    assert.equal(finalSources.some((item) => item.id === added[index].id), false);
+  }
+});
+
 test("ArticleCache recovers from corrupted JSON and backs it up", async () => {
   const { ArticleCache } = require("../src/main/services/articleCache");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "reader-cache-corrupt-"));

@@ -575,10 +575,6 @@ function registerIpcHandlers() {
     return siteStore.getTree();
   });
 
-  handleIpc("sites:health", async () => {
-    return siteHealthStore.load();
-  });
-
   handleIpc("onboarding:state", async () => {
     const state = await siteStore.getOnboardingState();
     const hasArchive = knowledgeDatabase.getStats().total > 0;
@@ -717,18 +713,23 @@ function handleIpc(channel, handler) {
   ipcMain.handle(channel, async (event, ...args) => {
     const startedAt = Date.now();
     const senderId = event?.sender?.id || null;
-    logRuntime("ipc_start", {
-      channel,
-      senderId
-    });
+    const debugIpc = Boolean(process.env.SUIYUE_DEBUG_IPC);
+    if (debugIpc) {
+      logRuntime("ipc_start", {
+        channel,
+        senderId
+      });
+    }
     try {
       assertTrustedIpcSender(event);
       const result = await handler(event, ...args);
-      logRuntime("ipc_success", {
-        channel,
-        senderId,
-        durationMs: Date.now() - startedAt
-      });
+      if (debugIpc) {
+        logRuntime("ipc_success", {
+          channel,
+          senderId,
+          durationMs: Date.now() - startedAt
+        });
+      }
       return result;
     } catch (error) {
       logRuntime("ipc_failed", {

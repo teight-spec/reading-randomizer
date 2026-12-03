@@ -95,7 +95,7 @@ module.exports = function ({ test, fs, path, assert }) {
       }));
     }
     try {
-      for (const name of ["readingAnchor", "documentFind", "nextReadingSession", "app"]) {
+      for (const name of ["readingAnchor", "documentFind", "nextReadingSession", "readerUtils", "app"]) {
         w.eval(await fs.readFile(path.join(dir, name + ".js"), "utf8"));
       }
       for (let n = 0; !inspectStarted && n < 40; n++) await new Promise(resolve => setImmediate(resolve));

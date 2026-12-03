@@ -1,5 +1,6 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { backupCorruptedFile, createSerialQueue, writeJsonAtomic } = require("./jsonFile");
 
 const EMPTY_CACHE = {
   version: 1,
@@ -17,7 +18,7 @@ class ArticleCache {
   constructor(userDataPath) {
     this.filePath = path.join(userDataPath, "article-cache.json");
     this.writePromise = Promise.resolve();
-    this.operationPromise = Promise.resolve();
+    this.enqueueMutation = createSerialQueue();
     this.recoveryPromise = null;
     this.memoryCache = null;
   }
@@ -47,9 +48,9 @@ class ArticleCache {
     const normalized = normalizeCache(cache);
     normalized.updatedAt = new Date().toISOString();
     prune(normalized);
-    const text = JSON.stringify(normalized, null, 2);
     this.writePromise = this.writePromise.catch(() => {}).then(async () => {
-      await this.writeAtomic(text);
+      const meta = await writeJsonAtomic(this.filePath, normalized);
+      logCache("cache_write_complete", meta);
       this.memoryCache = normalized;
     });
     return this.writePromise;
@@ -154,14 +155,12 @@ class ArticleCache {
   }
 
   async mutate(mutator) {
-    const operation = this.operationPromise.catch(() => {}).then(async () => {
+    return this.enqueueMutation(async () => {
       const cache = structuredClone(await this.load());
       const result = await mutator(cache);
       await this.save(cache);
       return result;
     });
-    this.operationPromise = operation.catch(() => {});
-    return operation;
   }
 
   async recoverCorruptedCache(error) {
@@ -197,55 +196,24 @@ class ArticleCache {
   }
 
   async backupCorruptedCache(error) {
-    const backupPath = `${this.filePath}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-    try {
-      await fs.mkdir(path.dirname(this.filePath), { recursive: true });
-      await fs.rename(this.filePath, backupPath);
+    const backupPath = await backupCorruptedFile(this.filePath, {
+      onError: (backupError, attemptedPath) => {
+        logCache("cache_corruption_backup_failed", {
+          path: this.filePath,
+          backupPath: attemptedPath,
+          error: error.message,
+          backupError: backupError.message
+        });
+      }
+    });
+    if (backupPath) {
       logCache("cache_corruption_detected", {
         path: this.filePath,
         backupPath,
         error: error.message
       });
-      return backupPath;
-    } catch (backupError) {
-      logCache("cache_corruption_backup_failed", {
-        path: this.filePath,
-        backupPath,
-        error: error.message,
-        backupError: backupError.message
-      });
-      return null;
     }
-  }
-
-  async writeAtomic(text) {
-    const startedAt = Date.now();
-    const dir = path.dirname(this.filePath);
-    const tempPath = path.join(
-      dir,
-      `${path.basename(this.filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`
-    );
-    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-    try {
-      await fs.chmod(dir, 0o700);
-    } catch {
-      // Keep cache writes functional if directory permissions cannot be tightened.
-    }
-    try {
-      await fs.writeFile(tempPath, text, { encoding: "utf8", mode: 0o600 });
-      await fs.chmod(tempPath, 0o600);
-      await fs.rename(tempPath, this.filePath);
-    } catch (error) {
-      await fs.rm(tempPath, { force: true }).catch(() => {});
-      throw error;
-    }
-    logCache("cache_write_complete", {
-      path: this.filePath,
-      tempPath,
-      bytes: Buffer.byteLength(text, "utf8"),
-      durationMs: Date.now() - startedAt,
-      writtenAt: new Date().toISOString()
-    });
+    return backupPath;
   }
 }
 
