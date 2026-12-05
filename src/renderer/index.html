@@ -5,6 +5,9 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>随阅</title>
+  <link rel="stylesheet" href="./design-system/tokens.css">
+  <link rel="stylesheet" href="./design-system/primitives.css">
+  <link rel="stylesheet" href="./design-system/brand.css">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./refined.css">
   <link rel="stylesheet" href="./reading-loop.css">
@@ -75,12 +78,14 @@
           <button id="listenButton" class="ghost" type="button" aria-pressed="false" title="本地语音朗读">听这篇</button>
           <button id="quoteCardButton" class="ghost" type="button" title="生成摘录卡片">制卡</button>
           <button id="zenModeButton" class="ghost" type="button" aria-pressed="false" title="专注沉浸模式 (快捷键 F)">专注</button>
+          <span class="toolbar-divider" aria-hidden="true"></span>
           <button id="keepQueuedCopy" class="ghost" type="button" hidden>收进知识库</button>
           <button id="readLaterButton" class="ghost" type="button">稍后读</button>
           <button id="articleFindToggle" class="ghost document-find-toggle" type="button" aria-expanded="false" aria-keyshortcuts="Meta+F" title="查找正文（⌘F）" hidden>
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6.9" cy="6.9" r="4.3"/><path d="m10.4 10.4 3 3"/></svg>
             <span>查找</span>
           </button>
+          <span class="toolbar-divider" aria-hidden="true"></span>
           <button id="readerLayoutButton" class="ghost" type="button" aria-haspopup="dialog">版式</button>
           <button id="originalButton" class="ghost" type="button">原文</button>
         </nav>
