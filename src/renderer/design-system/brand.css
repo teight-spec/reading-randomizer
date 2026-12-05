@@ -1,0 +1,95 @@
+/* ==========================================================================
+   随阅 · 品牌桥接层
+   把设计系统的语义令牌映射到本应用既有的暖纸色板（素纸 / 暖羊皮 / 暮色 / 墨夜）。
+   原则：色板归应用，体系归设计系统——间距、圆角、控件高度、动效曲线、焦点环、
+   阴影层级全部走 tokens.css，只有颜色取值来自本文件。
+
+   注意选择器写法：必须用 :root:not([data-theme]) 与 :root[data-theme]（特异度 0,2,0）
+   才能压过 tokens.css 里跟随系统的 prefers-color-scheme 块，否则系统处于深色时
+   会把深色令牌注入「素纸」主题。
+   ========================================================================== */
+
+:root:not([data-theme]),
+:root[data-theme] {
+  /* 文字四级 → 应用既有层级 */
+  --label: var(--text-strong);
+  --label-2: var(--muted);
+  --label-3: var(--muted-soft);
+  --label-4: color-mix(in srgb, var(--muted-soft) 55%, transparent);
+  --on-accent: #ffffff;
+
+  /* 背景与容器层级 */
+  --bg-2: var(--bg-tint);
+  --bg-3: var(--surface-soft);
+  --surface-2: var(--surface-strong);
+  --surface-3: var(--surface-soft);
+  --surface-inset: var(--surface-soft);
+
+  /* 控件填充：用文字色混入，保证在任何主题下都是「同色系变淡」 */
+  --fill-1: color-mix(in srgb, var(--text-strong) 6%, transparent);
+  --fill-2: color-mix(in srgb, var(--text-strong) 9%, transparent);
+  --fill-3: color-mix(in srgb, var(--text-strong) 14%, transparent);
+  --fill-4: color-mix(in srgb, var(--text-strong) 20%, transparent);
+
+  --separator: var(--line);
+  --separator-strong: var(--line-strong);
+  --separator-opaque: var(--line-strong);
+
+  /* 强调色状态：浅色主题下 hover / press 逐级加深 */
+  --accent-hover: color-mix(in srgb, var(--accent) 86%, #000);
+  --accent-press: color-mix(in srgb, var(--accent) 74%, #000);
+  --accent-soft-strong: color-mix(in srgb, var(--accent) 16%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent) 34%, transparent);
+
+  /* 材质 */
+  --glass-bg: var(--surface-glass);
+  --glass-bg-thick: var(--surface-glass);
+  --glass-border: color-mix(in srgb, var(--line-strong) 60%, transparent);
+
+  /* 阴影：暖色投影，和纸面同色系 */
+  --shadow-xs: 0 1px 1px rgba(45, 32, 24, 0.05), 0 0 0 0.5px rgba(45, 32, 24, 0.06);
+  --shadow-md: 0 2px 6px rgba(45, 32, 24, 0.07), 0 12px 32px rgba(45, 32, 24, 0.09);
+  --shadow-lg: 0 4px 12px rgba(45, 32, 24, 0.08), 0 24px 60px rgba(45, 32, 24, 0.16);
+  --shadow-pop: 0 0 0 0.5px rgba(45, 32, 24, 0.1), 0 10px 40px rgba(45, 32, 24, 0.2);
+
+  /* 语义状态 */
+  --success: #2f7d4f;
+  --success-soft: rgba(47, 125, 79, 0.12);
+  --warning: #9a6212;
+  --warning-soft: rgba(154, 98, 18, 0.12);
+  --danger: #b3261e;
+  --danger-soft: rgba(179, 38, 30, 0.12);
+  --info: var(--accent);
+  --info-soft: var(--accent-soft);
+
+  /* 交互 */
+  --selection-bg: color-mix(in srgb, var(--accent) 18%, transparent);
+  --scrollbar-thumb: color-mix(in srgb, var(--text-strong) 22%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--text-strong) 38%, transparent);
+  --hover-overlay: color-mix(in srgb, var(--text-strong) 5%, transparent);
+  --press-overlay: color-mix(in srgb, var(--text-strong) 10%, transparent);
+
+  /* 旧变量：应用里仍在用的缓动别名，统一到设计系统曲线 */
+  --ease: var(--ease-out);
+}
+
+/* 深色主题：强调色本身偏亮，主按钮改用深色文字；投影改为纯黑 */
+:root[data-theme="dusk"],
+:root[data-theme="ink"] {
+  --on-accent: #1b100f;
+
+  --accent-hover: color-mix(in srgb, var(--accent) 86%, #fff);
+  --accent-press: color-mix(in srgb, var(--accent) 74%, #fff);
+
+  --shadow-xs: 0 1px 1px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.45), 0 24px 60px rgba(0, 0, 0, 0.6);
+  --shadow-pop: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 10px 40px rgba(0, 0, 0, 0.6);
+
+  --success: #4cc38a;
+  --success-soft: rgba(76, 195, 138, 0.16);
+  --warning: #e0a04a;
+  --warning-soft: rgba(224, 160, 74, 0.16);
+  --danger: #f0655f;
+  --danger-soft: rgba(240, 101, 95, 0.16);
+}
