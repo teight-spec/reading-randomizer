@@ -43,6 +43,7 @@ async function build() {
   // This build path is intentionally local/test-only. Never inherit Apple signing material or GitHub publishing tokens.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:CSC_|APPLE_|GH_TOKEN$|GITHUB_TOKEN$|ELECTRON_BUILDER_UPDATE_SIGN_)/.test(name)));
   env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
+  env.CSC_FOR_PULL_REQUEST = "true";
   function run(exe, args) {
     const result = spawnSync(exe, args, { cwd: root, env, stdio: "inherit" });
     if (result.error) throw result.error;

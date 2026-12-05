@@ -1,29 +1,5 @@
-:root {
-  color-scheme: light;
-  --bg: #eaf5f1;
-  --bg-tint: #f8fbf6;
-  --surface: #fbfdf9;
-  --surface-strong: #ffffff;
-  --surface-soft: #dfeee9;
-  --surface-glass: rgba(251, 253, 249, 0.84);
-  --text: #24302d;
-  --text-strong: #14231f;
-  --muted: #61726d;
-  --muted-soft: #91a39d;
-  --line: #d7e5df;
-  --line-strong: #bfd3cb;
-  --accent: #2e7d79;
-  --accent-warm: #f2a36b;
-  --accent-coral: #ef6f66;
-  --accent-teal: #3a9c8f;
-  --accent-soft: #e2f1ed;
-  --accent-warm-soft: #fff1e6;
-  --shadow-sm: 0 8px 24px rgba(32, 74, 68, 0.08);
-  --shadow: 0 22px 60px rgba(32, 74, 68, 0.16);
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --reader-font-size: 20px;
-  --reader-width: 760px;
-}
+/* 主题色板已收敛到 refined.css 的 :root（配合 design-system/brand.css 使用），
+   本文件不再声明颜色变量，避免两套色板并存。 */
 
 * {
   box-sizing: border-box;

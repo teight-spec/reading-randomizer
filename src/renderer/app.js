@@ -2170,7 +2170,10 @@ function setZenMode(enabled) {
   const sidebar = document.querySelector(".source-sidebar");
   const topbar = document.querySelector(".topbar");
   if (sidebar) sidebar.inert = active;
-  if (topbar) topbar.inert = active;
+  if (topbar) {
+    topbar.inert = active;
+    if (!active) void topbar.offsetHeight;
+  }
   if (elements.zenModeButton) {
     elements.zenModeButton.classList.toggle("is-active", active);
     elements.zenModeButton.setAttribute("aria-pressed", active ? "true" : "false");

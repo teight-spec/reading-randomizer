@@ -14,7 +14,8 @@
       this.lastTickAt = Date.now();
       this.session = null;
       this.flushPromise = null;
-      this.flushQueued = false;
+      this.nextFlushPromise = null;
+      this.scrollRaf = 0;
       this.bound = false;
       this.lookup = null;
       this.scrollHold = null;
@@ -24,13 +25,12 @@
     bind() {
       if (this.bound || !this.scrollElement) return;
       this.bound = true;
-      let scrollRaf = 0;
       this.scrollElement.addEventListener("scroll", () => {
         this.recordInteraction();
         if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-          if (scrollRaf) return;
-          scrollRaf = window.requestAnimationFrame(() => {
-            scrollRaf = 0;
+          if (this.scrollRaf) return;
+          this.scrollRaf = window.requestAnimationFrame(() => {
+            this.scrollRaf = 0;
             this.updateScrollDepth();
           });
         } else {
@@ -96,6 +96,7 @@
     }
 
     async stop() {
+      this.drainPendingScroll();
       const session = this.session;
       const anchor = session ? this.progressAnchor() : null;
       clearInterval(this.interval);
@@ -105,7 +106,7 @@
         if (!this.session) this.options?.onProgress?.(null);
         return null;
       }
-      const pendingFlush = this.flushPromise;
+      const pendingFlush = this.nextFlushPromise || this.flushPromise;
       if (pendingFlush) await pendingFlush.catch(() => null);
       const result = await this.flushSession(session, anchor);
       if (!this.session) this.options?.onProgress?.(null);
@@ -209,8 +210,17 @@
       return this.lookup?.anchor || this.scrollHold?.anchor || this.options?.getAnchor?.() || null;
     }
 
+    drainPendingScroll() {
+      if (this.scrollRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(this.scrollRaf);
+        this.scrollRaf = 0;
+      }
+      this.updateScrollDepth();
+    }
+
     getProgressSnapshot() {
       if (!this.session) return null;
+      this.drainPendingScroll();
       const anchor = this.progressAnchor();
       return {
         sessionId: this.session.sessionId,
@@ -230,19 +240,25 @@
 
     async flush() {
       if (!this.session) return null;
+      this.drainPendingScroll();
       if (this.flushPromise) {
-        this.flushQueued = true;
-        return this.flushPromise;
+        if (!this.nextFlushPromise) {
+          const current = this.flushPromise;
+          this.nextFlushPromise = current.catch(() => null).then(() => {
+            this.nextFlushPromise = null;
+            return this.flush();
+          });
+        }
+        return this.nextFlushPromise;
       }
       const snapshot = { ...this.session };
-      this.flushPromise = this.flushSession(snapshot, this.progressAnchor()).finally(() => {
-        this.flushPromise = null;
-        if (this.flushQueued) {
-          this.flushQueued = false;
-          this.flush();
-        }
-      });
-      return this.flushPromise;
+      const promise = this.flushSession(snapshot, this.progressAnchor());
+      this.flushPromise = promise;
+      try {
+        return await promise;
+      } finally {
+        if (this.flushPromise === promise) this.flushPromise = null;
+      }
     }
 
     async flushSession(session, anchor) {

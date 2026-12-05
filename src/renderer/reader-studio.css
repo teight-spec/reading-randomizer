@@ -19,11 +19,11 @@
 }
 
 :root[data-theme="sepia"] .source-sidebar {
-  background: #e9dec9;
+  background: var(--bg);
 }
 
 :root[data-theme="sepia"] .topbar {
-  background: rgba(242, 233, 216, 0.96);
+  background: var(--glass-bg);
 }
 
 :root[data-theme="sepia"] .reader-mode {
@@ -33,14 +33,12 @@
 }
 
 :root[data-theme="sepia"] .quick-translate {
-  background: #efe5d2;
+  background: var(--surface-soft);
 }
 
-:root[data-theme="sepia"] #nextButton,
-:root[data-theme="sepia"] .status,
 :root[data-theme="sepia"] .resume-prompt,
 :root[data-theme="sepia"] .reader-notice {
-  background: rgba(248, 241, 228, 0.95);
+  background: var(--glass-bg-thick);
 }
 
 :root[data-theme="dusk"] {
@@ -64,11 +62,11 @@
 }
 
 :root[data-theme="dusk"] .source-sidebar {
-  background: #1d2028;
+  background: var(--bg);
 }
 
 :root[data-theme="dusk"] .topbar {
-  background: rgba(35, 39, 48, 0.96);
+  background: var(--glass-bg);
 }
 
 :root[data-theme="dusk"] .reader-mode {
@@ -79,19 +77,17 @@
 
 :root[data-theme="dusk"] .quick-translate,
 :root[data-theme="dusk"] pre {
-  background: #1f232b;
+  background: var(--surface-inset);
 }
 
-:root[data-theme="dusk"] #nextButton,
-:root[data-theme="dusk"] .status,
 :root[data-theme="dusk"] .resume-prompt,
 :root[data-theme="dusk"] .reader-notice {
-  background: rgba(42, 47, 58, 0.94);
+  background: var(--glass-bg-thick);
 }
 
 :root[data-theme="dusk"] .skeleton,
 :root[data-theme="dusk"] .skeleton.image {
-  background: #2f3542;
+  background: var(--fill-2);
 }
 
 :root[data-theme="dusk"] .next-reading-notice {
@@ -119,7 +115,7 @@
 }
 
 :root[data-theme="ink"] .source-sidebar {
-  background: #101013;
+  background: var(--bg);
 }
 
 :root[data-theme="ink"] .topbar {
@@ -135,16 +131,14 @@
   background: #121215;
 }
 
-:root[data-theme="ink"] #nextButton,
-:root[data-theme="ink"] .status,
 :root[data-theme="ink"] .resume-prompt,
 :root[data-theme="ink"] .reader-notice {
-  background: rgba(28, 28, 32, 0.94);
+  background: var(--glass-bg-thick);
 }
 
 :root[data-theme="ink"] .skeleton,
 :root[data-theme="ink"] .skeleton.image {
-  background: #232329;
+  background: var(--fill-2);
 }
 
 :root[data-theme="ink"] .next-reading-notice {
