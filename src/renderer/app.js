@@ -955,6 +955,7 @@ async function applyNextReadingView(view, { savedScrollTop } = {}) {
     renderCurrentReading();
     renderReaderArticle(view.nextReading.readerArticle);
     showReader();
+    scrollReaderToTopInstant();
     setStatus("");
     window.ShelfUI?.rememberRecentArticle?.();
     window.ReadingLoopView?.setReliableEnd?.({
@@ -1274,6 +1275,7 @@ function renderReaderArticle(article, resume = null) {
   decorateReaderLinks();
   window.ReadingMarks?.paintMarks?.(elements.readerArticle, state.currentMarks || []);
   applyReaderSettings();
+  scrollReaderToTopInstant();
   window.ShelfUI?.updateReadLaterButton?.();
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
@@ -1948,6 +1950,15 @@ function isRateLimited(value) {
   );
 }
 
+function scrollReaderToTopInstant() {
+  if (!elements.readerModeView) return;
+  if (typeof elements.readerModeView.scrollTo === "function") {
+    elements.readerModeView.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }
+  elements.readerModeView.scrollTop = 0;
+  elements.readerModeView.scrollLeft = 0;
+}
+
 function resetReaderScroll() {
   mainFind?.setBody(null);
   elements.readerArticle.classList.remove("editorial-paper");
@@ -1956,8 +1967,7 @@ function resetReaderScroll() {
     window.ReaderProgressTracker.resetScroll();
     return;
   }
-  elements.readerModeView.scrollTop = 0;
-  elements.readerModeView.scrollLeft = 0;
+  scrollReaderToTopInstant();
 }
 
 async function returnToToday() {
@@ -2221,6 +2231,7 @@ async function presentPickedReading(result, { resume = null } = {}) {
   if (result.readerArticle) {
     renderReaderArticle(result.readerArticle, resume);
     showReader();
+    if (!resume?.anchor) scrollReaderToTopInstant();
     window.ShelfUI?.rememberRecentArticle?.();
   } else {
     renderReaderFailure(localizeReadingError(result.readerError, "阅读模式暂时无法解析这篇文章。"));

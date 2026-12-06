@@ -328,6 +328,9 @@
 
     resetScroll() {
       if (!this.scrollElement) return;
+      if (typeof this.scrollElement.scrollTo === "function") {
+        this.scrollElement.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      }
       this.scrollElement.scrollTop = 0;
       this.scrollElement.scrollLeft = 0;
     }
