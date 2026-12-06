@@ -253,7 +253,6 @@
       ? shouldRevealCloseout(metrics)
       : fallbackReveal(metrics);
     if (reveal) revealCloseout();
-    if (view.closeoutRevealed) maybeCross("scroll");
   }
 
   function closeoutHeightExcluded(scrollElement, closeout) {

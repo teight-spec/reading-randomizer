@@ -2116,13 +2116,14 @@ async function applyLoopResult(result) {
     window.VoiceReader?.stop?.({ silent: true });
     window.ReadingLoopView?.hideBookmark?.();
     state.pendingLoopResult = result;
-    window.ReadingLoopView?.showInvite?.({
-      title: result.readerArticle?.title || result.article?.title,
-      reason: result.inviteReason,
-      kind: result.inviteKind
-    });
-    showReader();
-    setStatus(result.inviteKind === "nextAfterCross" ? "读完了，下一篇已经备好" : "先看看为什么是这篇");
+    if (typeof window.readerApi?.acceptReadingInvite === "function") {
+      await acceptReadingInvite({ manageBusy: false });
+    } else {
+      window.ReadingLoopView?.hideInvite?.();
+      await presentPickedReading(result);
+      window.ReadingLoopView?.setSkipLabel?.(true);
+    }
+    setStatus("");
     return;
   }
   if (result?.mode === "replace") {
@@ -2151,8 +2152,8 @@ async function applyLoopResult(result) {
   }
 }
 
-async function acceptReadingInvite() {
-  setBusy(true);
+async function acceptReadingInvite({ manageBusy = true } = {}) {
+  if (manageBusy) setBusy(true);
   try {
     const accepted = await window.readerApi.acceptReadingInvite();
     const payload = {
@@ -2165,7 +2166,7 @@ async function acceptReadingInvite() {
     await presentPickedReading(payload);
     window.ReadingLoopView?.setSkipLabel?.(true);
   } finally {
-    setBusy(false);
+    if (manageBusy) setBusy(false);
   }
 }
 
