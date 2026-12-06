@@ -27,7 +27,9 @@ const state = {
     lastEvent: "init",
     error: null
   },
-  translationCache: new Map(),
+  translationCache: (typeof window !== "undefined" && window.ReaderCache && window.ReaderCache.BoundedCache)
+    ? new window.ReaderCache.BoundedCache({ maxSize: 200, ttlMs: 30 * 60 * 1000 })
+    : new Map(),
   lastSelectionKey: "",
   lastSelection: {
     text: "",
@@ -89,9 +91,12 @@ const elements = {
   sourcePanel: document.querySelector("#sourcePanel"),
   aiSettingsPanel: document.querySelector("#aiSettingsPanel"),
   aiSettingsStatus: document.querySelector("#aiSettingsStatus"),
+  translationEngineStatus: document.querySelector("#translationEngineStatus"),
   groqSettingsForm: document.querySelector("#groqSettingsForm"),
   groqApiKeyInput: document.querySelector("#groqApiKeyInput"),
   clearGroqApiKeyButton: document.querySelector("#clearGroqApiKeyButton"),
+  groqModelForm: document.querySelector("#groqModelForm"),
+  groqModelInput: document.querySelector("#groqModelInput"),
   translationConsentInput: document.querySelector("#translationConsentInput"),
   addSiteForm: document.querySelector("#addSiteForm"),
   importChromeButton: document.querySelector("#importChromeButton"),
@@ -101,6 +106,7 @@ const elements = {
   quickTranslate: document.querySelector("#quickTranslate"),
   quickTranslateSource: document.querySelector("#quickTranslateSource"),
   quickTranslateResult: document.querySelector("#quickTranslateResult"),
+  quickTranslateMeta: document.querySelector("#quickTranslateMeta"),
   pinTranslateButton: document.querySelector("#pinTranslateButton"),
   closeQuickTranslateButton: document.querySelector("#closeQuickTranslateButton"),
   readingProgress: document.querySelector("#readingProgress"),
@@ -225,6 +231,12 @@ const SelectionService = {
   }
 };
 
+function isGroqGateError(error) {
+  const code = error?.code || error?.error;
+  if (code === "GROQ_CONSENT_REQUIRED" || code === "GROQ_BUDGET_EXCEEDED") return true;
+  return /尚未同意使用云端 Groq|今日 Groq 翻译已达上限/.test(String(error?.message || error?.translatedText || ""));
+}
+
 const TranslationService = {
   async translate({ text = "", direction = "auto", cacheKey = "", source = "manual", token = null } = {}) {
     const snapshot = SelectionService.getTextSnapshot(text, direction);
@@ -319,7 +331,7 @@ const TranslationService = {
         }
 
         state.translationCache.set(key, result);
-        if (state.translationCache.size > 200) {
+        if (!(state.translationCache instanceof (window.ReaderCache?.BoundedCache || Function)) && state.translationCache.size > 200) {
           state.translationCache.delete(state.translationCache.keys().next().value);
         }
         setTranslationState(TRANSLATION_STATES.SUCCESS, {
@@ -333,18 +345,20 @@ const TranslationService = {
         return result;
       } catch (error) {
         lastError = error;
+        if (isGroqGateError(error)) break;
         if (attempt === 0) await sleep(250);
       }
     }
 
     const rateLimited = isRateLimited(lastError);
+    const gateError = isGroqGateError(lastError);
     setTranslationState(rateLimited ? TRANSLATION_STATES.RATE_LIMITED : TRANSLATION_STATES.FAILED, {
-      event: rateLimited ? "rate_limited" : "translate_request_failed",
+      event: rateLimited ? "rate_limited" : gateError ? "groq_gate_rejected" : "translate_request_failed",
       source,
       textLength: snapshot.text.length,
       error: lastError?.message || "未知翻译错误"
     });
-    showToast(rateLimited ? "翻译请求过于频繁，请稍后重试。" : "翻译失败，请重试。");
+    showToast(gateError ? lastError.message : rateLimited ? "翻译请求过于频繁，请稍后重试。" : "翻译失败，请重试。");
     throw lastError;
   },
 
@@ -501,7 +515,8 @@ async function boot() {
       article: state.currentArticle,
       articleSource: state.currentArticleSource
     }),
-    setStatus
+    setStatus,
+    showToast
   });
   window.LocalIntake?.configure({
     save: (item) => window.readerApi.saveLocalArticle(item),
@@ -693,10 +708,18 @@ function handleDocumentClick(event) {
   }
   if (button.dataset.recallAction) {
     runAction(`insights:${button.dataset.recallAction}`, () => window.InsightsUI?.handleRecallAction?.(button));
+    return;
+  }
+  if (button.dataset.quickTranslateAction) {
+    runAction(`translate:${button.dataset.quickTranslateAction}`, () => handleQuickTranslateAction(button));
   }
 }
 
 function handleDocumentChange(event) {
+  if (event.target?.dataset?.siteCategorySelect !== undefined) {
+    runAction("site:changeCategory", () => window.LibrarySourcesUI?.handleCategorySelectChange?.(event.target));
+    return;
+  }
   window.OnboardingUI?.handleInputChange?.(event.target);
 }
 
@@ -730,6 +753,7 @@ function isReaderVisible() {
 
 function handleReadingShortcut(event) {
   if (event.defaultPrevented) return;
+  if (window.LibrarySourcesUI?.handleCategoryKeydown?.(event)) return;
   if (elements.drawer?.open || window.LocalIntake?.isOpen?.() || window.LibraryBackup?.isOpen?.() ||
       window.QueueCapture?.isOpen?.() || window.QuoteCardStudio?.isOpen?.()) return;
   if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && !event.isComposing &&
@@ -739,6 +763,11 @@ function handleReadingShortcut(event) {
     return;
   }
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || mainFind?.isOpen()) return;
+  if (event.key === "Escape" && elements.quickTranslate && !elements.quickTranslate.classList.contains("hidden")) {
+    event.preventDefault();
+    closeQuickTranslate({ explicit: true });
+    return;
+  }
   if (event.key === "Escape" && state.zenMode && !window.QuoteCardStudio?.isOpen?.()) {
     event.preventDefault();
     setZenMode(false);
@@ -774,6 +803,7 @@ function handleDocumentSubmit(event) {
   if (event.target === elements.addSiteForm) runAction("sites:add", () => window.LibrarySourcesUI?.addSite?.(event));
   if (event.target === elements.addBypassForm) runAction("bypass:add", () => window.LibrarySourcesUI?.addBypassSource?.(event));
   if (event.target === elements.groqSettingsForm) runAction("knowledge:saveApiKey", () => saveGroqApiKey(event));
+  if (event.target === elements.groqModelForm) runAction("knowledge:saveModel", () => saveGroqModel(event));
 }
 
 function handleReaderSelectionEvent(event) {
@@ -1395,12 +1425,14 @@ async function handleSelectionTranslation() {
 
   if (!state.translationConsent) {
     if (!isCurrentTranslateToken(token)) return;
-    showQuickTranslate(snapshot.text, "远程划词翻译尚未启用。可在“设置 → 隐私与 AI”中阅读说明并开启。");
+    showQuickTranslate(snapshot.text, "远程划词翻译尚未启用。可在“设置 → 隐私、翻译与 AI”中阅读说明并开启。");
+    renderQuickTranslateMeta({ consentRequired: true });
     return;
   }
 
   if (!isCurrentTranslateToken(token)) return;
   showQuickTranslate(snapshot.text, snapshot.truncated ? "正在翻译前 4500 个字符…" : "正在翻译…");
+  renderQuickTranslateMeta(null);
 
   try {
     const result = await TranslationService.translate({
@@ -1411,16 +1443,100 @@ async function handleSelectionTranslation() {
       token
     });
     if (result.stale || !isCurrentTranslateToken(token)) return;
+    elements.quickTranslate.classList.remove("loading");
     if (result.error) {
-      elements.quickTranslateResult.textContent = "翻译服务暂时不可用。";
+      elements.quickTranslateResult.textContent = isGroqGateError(result)
+        ? (result.translatedText || result.error)
+        : "翻译服务暂时不可用。";
+      renderQuickTranslateMeta({ failed: true });
       showToast(result.translatedText);
       return;
     }
-    elements.quickTranslateResult.textContent = result.translatedText + (result.cached ? "\n\n（来自缓存）" : "");
+    elements.quickTranslateResult.textContent = result.translatedText;
+    renderQuickTranslateMeta({ result });
   } catch (error) {
     if (!isCurrentTranslateToken(token)) return;
-    elements.quickTranslateResult.textContent = "翻译服务暂时不可用。";
+    elements.quickTranslate.classList.remove("loading");
+    elements.quickTranslateResult.textContent = isGroqGateError(error)
+      ? error.message
+      : "翻译服务暂时不可用。";
+    renderQuickTranslateMeta({ failed: !isGroqGateError(error) });
     showToast(error.message);
+  }
+}
+
+function formatTranslationProviderLabel(result) {
+  if (!result) return "";
+  const provider = String(result.provider || "");
+  if (provider === "groq") {
+    return result.model ? `Groq · ${result.model}` : "Groq 翻译";
+  }
+  if (provider === "google-translate") return "Google 翻译";
+  if (provider === "mymemory") return "MyMemory 翻译";
+  if (provider === "deepl") return "DeepL 翻译";
+  if (provider === "libretranslate") return "LibreTranslate";
+  if (provider === "local-stub") return "本地测试翻译";
+  return provider;
+}
+
+function renderQuickTranslateMeta(options) {
+  if (!elements.quickTranslateMeta) return;
+  if (!options) {
+    elements.quickTranslateMeta.classList.add("hidden");
+    elements.quickTranslateMeta.innerHTML = "";
+    return;
+  }
+  if (options.consentRequired) {
+    elements.quickTranslateMeta.innerHTML = `
+      <div class="quick-meta-actions">
+        <button type="button" class="quick-meta-btn" data-quick-translate-action="enable">立即启用翻译</button>
+        <button type="button" class="ghost quick-meta-btn" data-quick-translate-action="open-settings">配置 Groq</button>
+      </div>
+    `;
+    elements.quickTranslateMeta.classList.remove("hidden");
+    return;
+  }
+  if (options.failed) {
+    elements.quickTranslateMeta.innerHTML = `
+      <div class="quick-meta-actions">
+        <button type="button" class="ghost quick-meta-btn" data-quick-translate-action="retry">重试翻译</button>
+        <button type="button" class="ghost quick-meta-btn" data-quick-translate-action="open-settings">检查设置</button>
+      </div>
+    `;
+    elements.quickTranslateMeta.classList.remove("hidden");
+    return;
+  }
+  if (options.result) {
+    const label = formatTranslationProviderLabel(options.result);
+    const parts = [label, options.result.cached ? "来自缓存" : ""].filter(Boolean);
+    if (!parts.length) {
+      elements.quickTranslateMeta.classList.add("hidden");
+      elements.quickTranslateMeta.innerHTML = "";
+      return;
+    }
+    elements.quickTranslateMeta.innerHTML = `<span>${escapeHtml(parts.join(" · "))}</span>`;
+    elements.quickTranslateMeta.classList.remove("hidden");
+  }
+}
+
+async function handleQuickTranslateAction(button) {
+  const action = button.dataset.quickTranslateAction;
+  if (action === "open-settings") {
+    openDrawer("ai", button);
+    return;
+  }
+  if (action === "enable") {
+    const settings = await window.readerApi.saveTranslationConsent(true);
+    state.translationConsent = settings?.translationConsent === true;
+    if (elements.translationConsentInput) elements.translationConsentInput.checked = state.translationConsent;
+    state.lastSelectionKey = "";
+    showToast("远程划词翻译已启用。");
+    await handleSelectionTranslation();
+    return;
+  }
+  if (action === "retry") {
+    state.lastSelectionKey = "";
+    await handleSelectionTranslation();
   }
 }
 
@@ -1482,6 +1598,7 @@ function closeQuickTranslate(options = {}) {
   state.ignoreSelectionUntilEmpty = Boolean(state.ignoredSelectionKey);
   invalidateTranslateContext();
   state.quickTranslateClosed = true;
+  renderQuickTranslateMeta(null);
   elements.quickTranslate.classList.add("hidden");
 }
 
@@ -1565,8 +1682,22 @@ async function refreshAiSettings() {
         ? "加密本地存储"
         : "尚未配置";
     elements.aiSettingsStatus.textContent = `${settings.model} · ${sourceLabel}`;
+    if (elements.translationEngineStatus) {
+      if (settings.configured) {
+        const budget = settings.translationBudget;
+        const budgetNote = budget
+          ? `（今日已用 ${budget.requestsUsed}/${budget.maxDailyRequests} 次）`
+          : "";
+        elements.translationEngineStatus.textContent = `划词翻译优先使用 Groq${budgetNote}`;
+      } else {
+        elements.translationEngineStatus.textContent = "划词翻译当前使用免费引擎（保存 Groq 密钥后自动切换至 Groq）";
+      }
+    }
     elements.groqApiKeyInput.placeholder = settings.configured ? "已配置 — 输入新密钥可替换" : "gsk_...";
     elements.groqApiKeyInput.disabled = !settings.secureStorageAvailable && settings.source !== "environment";
+    if (elements.groqModelInput) {
+      elements.groqModelInput.value = settings.model || "";
+    }
   } catch (error) {
     elements.aiSettingsStatus.textContent = `不可用：${error.message}`;
   }
@@ -1658,11 +1789,27 @@ async function saveGroqApiKey(event) {
   try {
     await window.readerApi.saveGroqApiKey(apiKey);
     elements.groqApiKeyInput.value = "";
+    state.translationCache?.clear?.();
     await refreshAiSettings();
-    showToast("Groq API 密钥已安全保存，等待中的分析将自动开始。");
+    showToast("Groq API 密钥已安全保存，划词翻译和知识库分析都将使用 Groq。");
   } catch (error) {
     showToast(`设置未保存：${error.message}`);
     reportRuntimeError("groq_api_key_save_failed", error);
+  }
+}
+
+async function saveGroqModel(event) {
+  event.preventDefault();
+  if (!window.readerApi.saveGroqModel || !elements.groqModelInput) return;
+  const model = elements.groqModelInput.value.trim();
+  try {
+    await window.readerApi.saveGroqModel(model);
+    state.translationCache?.clear?.();
+    await refreshAiSettings();
+    showToast(model ? `Groq 模型已更新为 ${model}。` : "已恢复默认 Groq 模型。");
+  } catch (error) {
+    showToast(`模型未保存：${error.message}`);
+    reportRuntimeError("groq_model_save_failed", error);
   }
 }
 
@@ -1670,8 +1817,9 @@ async function clearGroqApiKey() {
   try {
     await window.readerApi.saveGroqApiKey("");
     elements.groqApiKeyInput.value = "";
+    state.translationCache?.clear?.();
     await refreshAiSettings();
-    showToast("已清除保存的 Groq API 密钥。");
+    showToast("已清除保存的 Groq API 密钥，划词翻译将回退至免费引擎。");
   } catch (error) {
     showToast(`设置未保存：${error.message}`);
     reportRuntimeError("groq_api_key_clear_failed", error);

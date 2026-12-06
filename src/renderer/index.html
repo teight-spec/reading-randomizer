@@ -344,6 +344,7 @@
           <div id="quickTranslateSource" class="quick-source"></div>
           <div class="quick-section-label">翻译结果</div>
           <div id="quickTranslateResult" class="quick-result">正在翻译…</div>
+          <div id="quickTranslateMeta" class="quick-translate-meta hidden"></div>
           <div id="readingMarkBox" class="reading-mark-box">
             <label class="quick-section-label" for="readingMarkNote">留下这一句，理解可选</label>
             <input id="readingMarkNote" type="text" maxlength="120" placeholder="一句话理解，可不写" autocomplete="off">
@@ -557,7 +558,7 @@
         </section>
 
         <div class="management-links">
-          <button id="aiSettingsButton" class="ghost" type="button">隐私与 AI</button>
+          <button id="aiSettingsButton" class="ghost" type="button">隐私、翻译与 AI</button>
         </div>
 
         <section class="management-section">
@@ -575,7 +576,8 @@
           </div>
           <form id="addSiteForm" class="stack-form">
             <label for="siteFolderInput">分类</label>
-            <input id="siteFolderInput" placeholder="分类，例如：英文阅读">
+            <input id="siteFolderInput" list="siteCategorySuggestions" placeholder="分类，例如：文学板块">
+            <datalist id="siteCategorySuggestions"></datalist>
             <label for="siteTitleInput">名称</label>
             <input id="siteTitleInput" placeholder="来源名称">
             <label for="siteUrlInput">网站地址</label>
@@ -614,8 +616,9 @@
 
       <section id="aiSettingsPanel" class="drawer-panel hidden">
         <div class="settings-note">
-          <strong>知识库分析</strong>
+          <strong>Groq 翻译与知识库分析</strong>
           <span id="aiSettingsStatus">正在检查安全存储…</span>
+          <span id="translationEngineStatus" class="settings-substatus">正在检查翻译引擎…</span>
         </div>
         <form id="groqSettingsForm" class="stack-form">
           <label for="groqApiKeyInput">Groq API 密钥</label>
@@ -625,11 +628,18 @@
             <button id="clearGroqApiKeyButton" type="button" class="ghost">清除</button>
           </div>
         </form>
-        <p class="settings-help">密钥会使用操作系统凭据存储进行加密，并且不会回显在此页面。启用后，已读文章正文会发送至 Groq 生成摘要。</p>
+        <form id="groqModelForm" class="stack-form">
+          <label for="groqModelInput">Groq 模型（可选）</label>
+          <div class="button-row">
+            <input id="groqModelInput" type="text" autocomplete="off" placeholder="qwen/qwen3.6-27b">
+            <button type="submit" class="ghost">保存模型</button>
+          </div>
+        </form>
+        <p class="settings-help">密钥会使用 macOS 钥匙串安全加密存储，不会回显在此页面。配置后，划词翻译会优先使用 Groq（每日限额 80 次 / 80,000 字），同时用于已读文章的知识库摘要；未配置时划词翻译自动回退至免费翻译服务。</p>
         <div class="privacy-setting-row">
           <div>
             <strong>允许远程划词翻译</strong>
-            <span>启用后，只有你选中的文本会发送至翻译服务；本地日志不会保存文本。</span>
+            <span>启用后，仅发送你选中的文本进行翻译；本地日志不会保存原文。</span>
           </div>
           <label class="privacy-toggle">
             <input id="translationConsentInput" type="checkbox" aria-label="允许远程划词翻译">
@@ -676,6 +686,7 @@
   <script src="./insightsUi.js"></script>
   <script src="./onboardingUi.js"></script>
   <script src="./shelfUi.js"></script>
+  <script src="./boundedCache.js"></script>
   <script src="./librarySourcesUi.js"></script>
   <script src="./app.js"></script>
 </body>

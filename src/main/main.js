@@ -22,6 +22,7 @@ const { clearBrowserCaches, getCacheUsage } = require("./services/maintenance");
 const { KnowledgeDatabase } = require("./services/knowledgeDatabase");
 const { isReaderTheme, SecureSettingsStore } = require("./services/secureSettingsStore");
 const { GroqAnalyzer } = require("./services/groqAnalyzer");
+const { GroqTranslator } = require("./services/groqTranslator");
 const { KnowledgeAnalysisQueue } = require("./services/knowledgeAnalysisQueue");
 const { RuntimeDiagnosticsStore } = require("./services/runtimeDiagnosticsStore");
 const { ReadingLoopService } = require("./services/readingLoopService");
@@ -93,6 +94,7 @@ let readingInsightsService;
 let secureSettingsStore;
 let knowledgeAnalysisQueue;
 let runtimeDiagnosticsStore;
+let groqTranslator;
 let portableLibrary;
 let queuedReading;
 let knowledgeQuitStarted = false;
@@ -219,7 +221,12 @@ async function startApplication() {
     settingsStore: secureSettingsStore,
     analyzer: new GroqAnalyzer({ settingsStore: secureSettingsStore })
   });
-  translator = new Translator({ translationStore });
+  groqTranslator = new GroqTranslator({ settingsStore: secureSettingsStore });
+  translator = new Translator({
+    translationStore,
+    settingsStore: secureSettingsStore,
+    groqTranslator
+  });
   articlePrefetcher = new ArticlePrefetcher({
     siteStore,
     historyStore,
@@ -503,8 +510,16 @@ function registerIpcHandlers() {
     return result;
   });
 
+  function enrichPublicSettings(settings) {
+    return {
+      ...settings,
+      translationEngine: settings.configured ? "groq" : "fallback",
+      translationBudget: groqTranslator ? groqTranslator.getBudgetStatus() : null
+    };
+  }
+
   handleIpc("knowledge:settings", async () => {
-    return secureSettingsStore.getPublicSettings();
+    return enrichPublicSettings(await secureSettingsStore.getPublicSettings());
   });
 
   handleIpc("settings:reader", async () => secureSettingsStore.getReaderSettings());
@@ -513,13 +528,22 @@ function registerIpcHandlers() {
     const settings = await secureSettingsStore.saveGroqApiKey(
       boundedString(apiKey, { label: "Groq API key", maxLength: 512 })
     );
+    translator?.clearMemoryCache?.();
     knowledgeAnalysisQueue.wake();
-    return settings;
+    return enrichPublicSettings(settings);
+  });
+
+  handleIpc("knowledge:saveModel", async (_event, model) => {
+    const settings = await secureSettingsStore.saveGroqModel(
+      boundedString(model, { label: "Groq model", maxLength: 120 })
+    );
+    translator?.clearMemoryCache?.();
+    return enrichPublicSettings(settings);
   });
 
   handleIpc("privacy:saveTranslationConsent", async (_event, enabled) => {
     if (typeof enabled !== "boolean") throw new Error("Translation consent must be a boolean");
-    return secureSettingsStore.saveTranslationConsent(enabled);
+    return enrichPublicSettings(await secureSettingsStore.saveTranslationConsent(enabled));
   });
 
   handleIpc("settings:saveReaderPreferences", async (_event, patch) => {
@@ -575,6 +599,10 @@ function registerIpcHandlers() {
     return siteStore.getTree();
   });
 
+  handleIpc("sites:categories", async () => {
+    return siteStore.listCategories();
+  });
+
   handleIpc("onboarding:state", async () => {
     const state = await siteStore.getOnboardingState();
     const hasArchive = knowledgeDatabase.getStats().total > 0;
@@ -612,15 +640,22 @@ function registerIpcHandlers() {
   });
 
   handleIpc("sites:add", async (_event, payload) => {
-    return siteStore.addSite(validateSitePayload(payload));
+    const site = await siteStore.addSite(validateSitePayload(payload));
+    articlePrefetcher.invalidate();
+    return site;
   });
 
   handleIpc("sites:update", async (_event, siteId, patch) => {
-    return siteStore.updateSite(boundedId(siteId, "Site ID"), validateSitePatch(patch));
+    const safePatch = validateSitePatch(patch);
+    const updated = await siteStore.updateSite(boundedId(siteId, "Site ID"), safePatch);
+    if (typeof safePatch.paused === "boolean") articlePrefetcher.invalidate();
+    return updated;
   });
 
   handleIpc("sites:delete", async (_event, siteId) => {
-    return siteStore.deleteSite(boundedId(siteId, "Site ID"));
+    const sites = await siteStore.deleteSite(boundedId(siteId, "Site ID"));
+    articlePrefetcher.invalidate();
+    return sites;
   });
 
   handleIpc("sites:addArticleSource", async (_event, siteId, payload) => {

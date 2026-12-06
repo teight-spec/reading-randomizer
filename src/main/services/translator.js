@@ -12,9 +12,15 @@ const translationRequests = createRequestGovernance({
 });
 
 class Translator {
-  constructor({ translationStore } = {}) {
+  constructor({ translationStore, groqTranslator, settingsStore } = {}) {
     this.cache = new Map();
     this.translationStore = translationStore || null;
+    this.groqTranslator = groqTranslator || null;
+    this.settingsStore = settingsStore || null;
+  }
+
+  clearMemoryCache() {
+    this.cache.clear();
   }
 
   async translate({ text, direction, articleId, selectionKey }) {
@@ -42,6 +48,27 @@ class Translator {
         ...persisted,
         cached: true
       };
+    }
+
+    if (this.groqTranslator) {
+      try {
+        const groqResult = await this.groqTranslator.translate({ text: trimmed, target });
+        const result = {
+          translatedText: groqResult.translatedText,
+          provider: "groq",
+          cached: false,
+          model: groqResult.model,
+          promptVersion: groqResult.promptVersion
+        };
+        this.writeCache(cacheKey, result);
+        await this.persist(cacheKey, result);
+        return result;
+      } catch (error) {
+        if (error?.code === "GROQ_CONSENT_REQUIRED" || error?.code === "GROQ_BUDGET_EXCEEDED") {
+          throw error;
+        }
+        // GROQ_NOT_CONFIGURED or a Groq outage: fall through to non-Groq providers.
+      }
     }
 
     try {

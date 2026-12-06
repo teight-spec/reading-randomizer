@@ -13,6 +13,63 @@ const EMPTY_SOURCES = {
   selectedBookmarkFolders: []
 };
 
+const DEFAULT_SOURCE_CATEGORIES = [
+  "文学板块",
+  "时尚板块",
+  "时事与评论",
+  "影音评论",
+  "科技与文库",
+  "博客与平台",
+  "综合阅读"
+];
+
+const LEGACY_CATEGORY_MAP = {
+  // 文学板块
+  "文学杂志": "文学板块",
+  "文学与学术": "文学板块",
+  "文学奖项": "文学板块",
+  "文学与论文": "文学板块",
+  "文学": "文学板块",
+  "literary award": "文学板块",
+  "literary awards": "文学板块",
+  "literature": "文学板块",
+  // 时尚板块
+  "时尚杂志": "时尚板块",
+  "男性风尚": "时尚板块",
+  "时尚": "时尚板块",
+  "fashion": "时尚板块",
+  // 时事与评论
+  "思想评论": "时事与评论",
+  "新闻时事": "时事与评论",
+  "时政与评论": "时事与评论",
+  "新闻": "时事与评论",
+  "时事": "时事与评论",
+  "english": "时事与评论",
+  "英文精读": "时事与评论",
+  // 影音评论
+  "影评": "影音评论",
+  "乐评": "影音评论",
+  "影视与音乐": "影音评论",
+  "电影": "影音评论",
+  "音乐": "影音评论",
+  // 科技与文库
+  "科学科技": "科技与文库",
+  "百科与文库": "科技与文库",
+  "科技": "科技与文库",
+  "科学": "科技与文库",
+  "知识沉淀": "科技与文库",
+  // 博客与平台
+  "博客与平台": "博客与平台",
+  "博客": "博客与平台",
+  // 综合阅读
+  "manual": "综合阅读",
+  "unfiled": "综合阅读",
+  "library": "综合阅读",
+  "其他": "综合阅读",
+  "未分类": "综合阅读",
+  "综合阅读": "综合阅读"
+};
+
 class SiteStore {
   constructor(userDataPath) {
     this.filePath = path.join(userDataPath, "sites.json");
@@ -169,12 +226,14 @@ class SiteStore {
     return this.mutate((data) => {
       const existing = data.sites.find((site) => normalizeUrl(site.url) === normalized);
       if (existing) return existing;
+      const hasCustomFolder = Boolean(String(folderPath || "").trim());
       const site = {
         id: stableSiteId(normalized),
         title: title?.trim() || getDomain(normalized),
         url: normalized,
         domain: getDomain(normalized),
-        folderPath: normalizeFolderPath(folderPath || "Manual"),
+        folderPath: hasCustomFolder ? normalizeUserCategory(folderPath) : "综合阅读",
+        categoryEditedByUser: hasCustomFolder,
         articleSources: feedUrl ? [{ type: "feed", url: normalizeUrl(feedUrl), title: "Manual feed" }] : guessDefaultSources(normalized),
         source: "manual",
         paused: false,
@@ -191,7 +250,10 @@ class SiteStore {
       if (!site) throw new Error("Site not found");
       if (typeof patch.title === "string") site.title = patch.title.trim() || site.title;
       if (typeof patch.paused === "boolean") site.paused = patch.paused;
-      if (typeof patch.folderPath === "string") site.folderPath = normalizeFolderPath(patch.folderPath);
+      if (typeof patch.folderPath === "string") {
+        site.folderPath = normalizeUserCategory(patch.folderPath);
+        site.categoryEditedByUser = true;
+      }
       return site;
     });
   }
@@ -224,17 +286,31 @@ class SiteStore {
     });
   }
 
+  async listCategories() {
+    const sites = await this.listSites();
+    const categories = new Set(DEFAULT_SOURCE_CATEGORIES);
+    for (const site of sites) {
+      const name = site.categoryEditedByUser
+        ? normalizeUserCategory(site.folderPath)
+        : normalizeFolderPath(site.folderPath || "综合阅读");
+      if (name) categories.add(name);
+    }
+    return sortCategoryNames([...categories]);
+  }
+
   async getTree() {
     const sites = await this.listSites();
     const folders = new Map();
     for (const site of sites) {
-      const folderName = normalizeFolderPath(site.folderPath || "Unfiled");
+      const folderName = site.categoryEditedByUser
+        ? normalizeUserCategory(site.folderPath)
+        : normalizeFolderPath(site.folderPath || "综合阅读");
       if (!folders.has(folderName)) {
         folders.set(folderName, { name: folderName, sites: [] });
       }
       folders.get(folderName).sites.push(site);
     }
-    return [...folders.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return [...folders.values()].sort((a, b) => compareCategoryNames(a.name, b.name));
   }
 
   async deleteSite(siteId) {
@@ -276,20 +352,39 @@ function getDomain(url) {
   }
 }
 
-function normalizeFolderPath(folderPath = "Unfiled") {
+function normalizeFolderPath(folderPath = "综合阅读") {
   const firstFolder = String(folderPath)
     .replace(/^书签栏\/?/u, "")
     .split("/")
-    .filter(Boolean)[0] || "Unfiled";
+    .filter(Boolean)[0]?.trim() || "综合阅读";
 
-  const labels = {
-    english: "English",
-    fashion: "Fashion",
-    "literary award": "Literary Awards",
-    manual: "Library",
-    unfiled: "Library"
-  };
-  return labels[firstFolder.toLowerCase()] || titleCase(firstFolder);
+  const mapped = LEGACY_CATEGORY_MAP[firstFolder.toLowerCase()];
+  if (mapped) return mapped;
+  return /[\u3400-\u9fff]/.test(firstFolder) ? firstFolder : titleCase(firstFolder);
+}
+
+function normalizeUserCategory(folderPath = "综合阅读") {
+  const cleaned = String(folderPath || "")
+    .replace(/^书签栏\/?/u, "")
+    .split("/")
+    .map((segment) => segment.trim())
+    .filter(Boolean)[0] || "";
+  if (!cleaned) return "综合阅读";
+  if (DEFAULT_SOURCE_CATEGORIES.includes(cleaned)) return cleaned;
+  return cleaned;
+}
+
+function compareCategoryNames(a, b) {
+  const indexA = DEFAULT_SOURCE_CATEGORIES.indexOf(a);
+  const indexB = DEFAULT_SOURCE_CATEGORIES.indexOf(b);
+  if (indexA !== -1 && indexB !== -1) return indexA - indexB;
+  if (indexA !== -1) return -1;
+  if (indexB !== -1) return 1;
+  return String(a).localeCompare(String(b), "zh-CN");
+}
+
+function sortCategoryNames(names) {
+  return [...names].sort(compareCategoryNames);
 }
 
 function guessDefaultSources(url) {
@@ -310,7 +405,9 @@ function migrateData(data) {
   let changed = false;
   const sites = (data.sites || []).map((site) => {
     const next = { ...site };
-    const folderPath = normalizeFolderPath(next.folderPath || "Library");
+    const folderPath = next.categoryEditedByUser
+      ? normalizeUserCategory(next.folderPath || "综合阅读")
+      : normalizeFolderPath(next.folderPath || "综合阅读");
     if (folderPath !== next.folderPath) {
       next.folderPath = folderPath;
       changed = true;
@@ -405,7 +502,25 @@ function getKnownArticleSources(url) {
     "mcsweeneys.net": [["feed", "https://www.mcsweeneys.net/feeds/daily", "Latest"]],
     "thebookerprizes.com": [["feed", "https://thebookerprizes.com/rss.xml", "Latest"]],
     "pulitzer.org": [["feed", "https://www.pulitzer.org/news.xml", "News"]],
-    "nationalbook.org": [["feed", "https://www.nationalbook.org/feed/", "Latest"]]
+    "nationalbook.org": [["feed", "https://www.nationalbook.org/feed/", "Latest"]],
+    "lithub.com": [["feed", "https://lithub.com/feed/", "Latest"]],
+    "publicdomainreview.org": [["feed", "https://publicdomainreview.org/rss.xml", "Essays"]],
+    "psyche.co": [["feed", "https://psyche.co/feed.rss", "Latest"]],
+    "noemamag.com": [["feed", "https://www.noemamag.com/feed/", "Latest"]],
+    "restofworld.org": [["feed", "https://restofworld.org/feed/latest/rss", "Latest"]],
+    "anothermag.com": [["feed", "https://www.anothermag.com/feed", "Latest"]],
+    "wallpaper.com": [["feed", "https://www.wallpaper.com/feeds/all", "Latest"]],
+    "thefilmstage.com": [["feed", "https://thefilmstage.com/feed/", "Latest"]],
+    "quantamagazine.org": [["feed", "https://www.quantamagazine.org/feed/", "Latest"]],
+    "nautil.us": [["feed", "https://nautil.us/feed/", "Latest"]],
+    "jonathanrosenbaum.net": [["feed", "https://jonathanrosenbaum.net/feed/", "Essays"]],
+    "longpauses.com": [["feed", "https://www.longpauses.com/feed/", "Latest"]],
+    "cinema-scope.com": [["feed", "https://cinema-scope.com/feed/", "Latest"]],
+    "photogenie.be": [["feed", "https://photogenie.be/feed/", "Latest"]],
+    "inreviewonline.com": [["feed", "https://inreviewonline.com/feed/", "Latest"]],
+    "desistfilm.com": [["feed", "https://desistfilm.com/feed/", "Latest"]],
+    "ultradogme.com": [["feed", "https://ultradogme.com/feed/", "Latest"]],
+    "cinephiliabeyond.org": [["feed", "https://cinephiliabeyond.org/feed/", "Latest"]]
   };
 
   return (known[domain] || []).map(([type, sourceUrl, title]) => ({
@@ -447,5 +562,8 @@ function titleCase(value) {
 }
 
 module.exports = {
-  SiteStore
+  SiteStore,
+  DEFAULT_SOURCE_CATEGORIES,
+  normalizeFolderPath,
+  normalizeUserCategory
 };

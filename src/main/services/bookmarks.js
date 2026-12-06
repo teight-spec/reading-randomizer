@@ -2,37 +2,57 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
-function getDefaultChromeBookmarksPath() {
+function getDefaultChromeBookmarksCandidates() {
+  let profileDir;
   if (process.platform === "darwin") {
-    return path.join(
+    profileDir = path.join(
       os.homedir(),
       "Library",
       "Application Support",
       "Google",
       "Chrome",
-      "Default",
-      "Bookmarks"
+      "Default"
     );
-  }
-
-  if (process.platform === "win32") {
-    return path.join(
+  } else if (process.platform === "win32") {
+    profileDir = path.join(
       os.homedir(),
       "AppData",
       "Local",
       "Google",
       "Chrome",
       "User Data",
-      "Default",
-      "Bookmarks"
+      "Default"
     );
+  } else {
+    profileDir = path.join(os.homedir(), ".config", "google-chrome", "Default");
   }
 
-  return path.join(os.homedir(), ".config", "google-chrome", "Default", "Bookmarks");
+  return [
+    path.join(profileDir, "Bookmarks"),
+    path.join(profileDir, "AccountBookmarks")
+  ];
+}
+
+function getDefaultChromeBookmarksPath() {
+  return getDefaultChromeBookmarksCandidates()[0];
+}
+
+async function resolveChromeBookmarksPath(explicitPath) {
+  if (explicitPath) return explicitPath;
+  const candidates = getDefaultChromeBookmarksCandidates();
+  for (const candidate of candidates) {
+    try {
+      await fs.access(candidate);
+      return candidate;
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return candidates[0];
 }
 
 async function readChromeBookmarks(options = {}) {
-  const bookmarksPath = options.bookmarksPath || getDefaultChromeBookmarksPath();
+  const bookmarksPath = await resolveChromeBookmarksPath(options.bookmarksPath);
   const targetFolders = Array.isArray(options.targetFolders)
     ? options.targetFolders.map((name) => String(name || "").trim()).filter(Boolean)
     : [];
@@ -59,7 +79,7 @@ async function readChromeBookmarks(options = {}) {
 }
 
 async function listChromeBookmarkFolders(options = {}) {
-  const bookmarksPath = options.bookmarksPath || getDefaultChromeBookmarksPath();
+  const bookmarksPath = await resolveChromeBookmarksPath(options.bookmarksPath);
   try {
     const raw = await fs.readFile(bookmarksPath, "utf8");
     const bookmarks = JSON.parse(raw);

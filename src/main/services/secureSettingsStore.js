@@ -98,6 +98,19 @@ class SecureSettingsStore {
     });
   }
 
+  async saveGroqModel(model) {
+    const normalized = String(model || "").trim();
+    if (normalized && (normalized.length > 120 || /\s/.test(normalized))) {
+      throw new Error("Groq model name is invalid");
+    }
+    return this.enqueue(async () => {
+      const settings = await this.loadUnlocked();
+      settings.groqModel = normalized || DEFAULT_MODEL;
+      await this.persist(settings);
+      return this.publicSettingsFrom(settings);
+    });
+  }
+
   async saveTranslationConsent(enabled) {
     if (typeof enabled !== "boolean") throw new Error("Translation consent must be a boolean");
     return this.enqueue(async () => {

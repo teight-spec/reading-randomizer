@@ -60,7 +60,7 @@ function infoPlist() {
 function launcherScript() {
   const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
   return `#!/bin/zsh
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$HOME/.local/bin:$HOME/.hermes/node/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 cd ${quote(projectRoot)} || exit 1
 exec /bin/zsh ${quote(path.join(projectRoot, "scripts/start-isolated.sh"))}
 `;

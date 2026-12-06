@@ -7,15 +7,32 @@
     normalizeComparableUrl
   } = window.ReaderUtils;
 
+  const FALLBACK_SITE_CATEGORIES = [
+    "文学板块",
+    "时尚板块",
+    "时事与评论",
+    "影音评论",
+    "科技与文库",
+    "博客与平台",
+    "综合阅读"
+  ];
+
   const state = {
     configured: false,
     options: {},
     elements: null,
     libraryTree: [],
+    siteCategories: [],
     selectedLibraryFolder: "",
+    editingCategorySiteId: "",
     mirrorConfigured: false,
     searchTimer: null
   };
+
+  function cssEscape(value) {
+    if (window.CSS?.escape) return window.CSS.escape(value);
+    return String(value).replace(/["\\]/g, "\\$&");
+  }
 
   function getElements() {
     if (!state.elements) {
@@ -29,6 +46,7 @@
         searchInput: $("searchInput"),
         siteTree: $("siteTree"),
         siteFolderInput: $("siteFolderInput"),
+        siteCategorySuggestions: $("siteCategorySuggestions"),
         siteTitleInput: $("siteTitleInput"),
         siteUrlInput: $("siteUrlInput"),
         siteFeedInput: $("siteFeedInput"),
@@ -59,6 +77,49 @@
     `;
   }
 
+  function renderLibrarySiteCategoryControl(site) {
+    const categories = state.siteCategories.length
+      ? state.siteCategories
+      : FALLBACK_SITE_CATEGORIES;
+    const options = categories.includes(site.folderName)
+      ? categories
+      : [...categories, site.folderName];
+
+    if (state.editingCategorySiteId === site.id) {
+      return `
+        <div class="library-site-category-custom">
+          <input
+            class="library-site-category-input"
+            type="text"
+            maxlength="40"
+            placeholder="输入新分类"
+            aria-label="输入自定义分类名称"
+            data-site-category-input
+            data-site-id="${escapeHtml(site.id)}"
+            value=""
+          >
+          <button class="ghost" type="button" data-site-action="save-custom-category" data-site-id="${escapeHtml(site.id)}">保存</button>
+          <button class="ghost" type="button" data-site-action="cancel-custom-category" data-site-id="${escapeHtml(site.id)}">取消</button>
+        </div>
+      `;
+    }
+
+    return `
+      <select
+        class="library-site-category-select"
+        aria-label="调整「${escapeHtml(compactTitle(site.title))}」的来源分类"
+        title="点击自由调整此来源的分类"
+        data-site-category-select
+        data-site-id="${escapeHtml(site.id)}"
+      >
+        ${options.map((category) => `
+          <option value="${escapeHtml(category)}" ${category === site.folderName ? "selected" : ""}>${escapeHtml(category)}</option>
+        `).join("")}
+        <option value="__custom__">+ 新建分类…</option>
+      </select>
+    `;
+  }
+
   function renderLibrarySiteItem(site) {
     const { site: currentSite, article: currentArticle, articleSource: currentArticleSource } =
       state.options.getCurrentReading?.() || {};
@@ -76,11 +137,11 @@
               ${site.paused ? "<em class=\"paused-label\">已暂停</em>" : ""}
             </span>
             <span>${escapeHtml(site.domain || hostFromUrl(site.url))}</span>
-            <small>${escapeHtml(site.folderName)}</small>
+            <small>${articleSources.length ? `${articleSources.length} 个文章入口` : "自动发现文章"}</small>
           </span>
         </button>
         <div class="library-site-side">
-          <span>${articleSources.length ? `${articleSources.length} 个文章入口` : "自动发现文章"}</span>
+          ${renderLibrarySiteCategoryControl(site)}
           <div class="library-site-actions">
             <button class="ghost" type="button" data-site-action="open" data-site-url="${escapeHtml(site.url)}">访问网站</button>
             <button class="ghost" type="button" data-site-action="toggle" data-site-id="${escapeHtml(site.id)}">${site.paused ? "恢复" : "暂停"}</button>
@@ -158,6 +219,7 @@
 
     selectFolder(folderName) {
       state.selectedLibraryFolder = folderName;
+      state.editingCategorySiteId = "";
       this.renderLibraryView();
     },
 
@@ -173,9 +235,25 @@
     async refreshSites() {
       const els = getElements();
       try {
-        state.libraryTree = await window.readerApi.getSiteTree();
+        const [tree, categories] = await Promise.all([
+          window.readerApi.getSiteTree(),
+          window.readerApi.listSiteCategories
+            ? window.readerApi.listSiteCategories().catch(() => [])
+            : Promise.resolve([])
+        ]);
+        state.libraryTree = Array.isArray(tree) ? tree : [];
+        const merged = new Set([
+          ...(Array.isArray(categories) && categories.length ? categories : FALLBACK_SITE_CATEGORIES),
+          ...state.libraryTree.map((folder) => folder.name)
+        ]);
+        state.siteCategories = [...merged].filter(Boolean);
         const selectedFolderExists = state.libraryTree.some((folder) => folder.name === state.selectedLibraryFolder);
         if (state.selectedLibraryFolder && !selectedFolderExists) state.selectedLibraryFolder = "";
+        if (els.siteCategorySuggestions) {
+          els.siteCategorySuggestions.innerHTML = state.siteCategories
+            .map((category) => `<option value="${escapeHtml(category)}"></option>`)
+            .join("");
+        }
         this.renderLibraryView();
       } catch (error) {
         if (els.stats) els.stats.textContent = "未能加载来源列表。";
@@ -194,6 +272,7 @@
     renderLibraryView() {
       const els = getElements();
       if (!els.siteTree || !els.categories) return;
+      const previousScrollTop = els.siteTree.scrollTop;
       const query = (els.searchInput?.value || "").trim().toLowerCase();
       const allSites = state.libraryTree.flatMap((folder) =>
         folder.sites.map((site) => ({ ...site, folderName: folder.name }))
@@ -221,11 +300,78 @@
       els.siteTree.innerHTML = visibleSites.length
         ? visibleSites.map((site) => renderLibrarySiteItem(site)).join("")
         : renderEmptySiteTree(query);
+      els.siteTree.scrollTop = previousScrollTop;
+      if (state.editingCategorySiteId) {
+        const input = els.siteTree.querySelector(`[data-site-category-input][data-site-id="${cssEscape(state.editingCategorySiteId)}"]`);
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      }
+    },
+
+    async handleCategorySelectChange(select) {
+      const siteId = select.dataset.siteId;
+      const nextCategory = String(select.value || "").trim();
+      if (!siteId || !nextCategory) return;
+      if (nextCategory === "__custom__") {
+        state.editingCategorySiteId = siteId;
+        this.renderLibraryView();
+        return;
+      }
+      await this.updateSiteCategory(siteId, nextCategory);
+    },
+
+    async saveCustomCategory(siteId, rawValue) {
+      const nextCategory = String(rawValue || "").trim();
+      if (!nextCategory) {
+        state.options.showToast?.("请输入分类名称。");
+        return;
+      }
+      state.editingCategorySiteId = "";
+      await this.updateSiteCategory(siteId, nextCategory);
+    },
+
+    async updateSiteCategory(siteId, folderPath) {
+      const allSites = state.libraryTree.flatMap((folder) => folder.sites);
+      const existing = allSites.find((item) => item.id === siteId);
+      const updated = await window.readerApi.updateSite(siteId, { folderPath });
+      const finalCategory = updated?.folderPath || folderPath;
+      await this.refreshSites();
+      const label = compactTitle(updated?.title || existing?.title || "该来源");
+      (state.options.showToast || state.options.setStatus)?.(`已将「${label}」调整至「${finalCategory}」。`);
+    },
+
+    handleCategoryKeydown(event) {
+      if (event.target?.dataset?.siteCategoryInput === undefined) return false;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        this.saveCustomCategory(event.target.dataset.siteId, event.target.value);
+        return true;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        state.editingCategorySiteId = "";
+        this.renderLibraryView();
+        return true;
+      }
+      return false;
     },
 
     async handleSiteAction(button) {
       const siteId = button.dataset.siteId;
       const action = button.dataset.siteAction;
+      const els = getElements();
+      if (action === "save-custom-category") {
+        const input = els.siteTree?.querySelector(`[data-site-category-input][data-site-id="${cssEscape(siteId)}"]`);
+        await this.saveCustomCategory(siteId, input?.value || "");
+        return;
+      }
+      if (action === "cancel-custom-category") {
+        state.editingCategorySiteId = "";
+        this.renderLibraryView();
+        return;
+      }
       if (action === "read") {
         await state.options.loadSiteReading?.(siteId);
       }
