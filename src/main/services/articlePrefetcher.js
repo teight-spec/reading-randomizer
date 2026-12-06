@@ -1,10 +1,13 @@
 const { ArticlePipeline } = require("./articlePipeline");
 const { urlsWithinOpenedCooldown } = require("./historyStore");
 
-const RANDOM_SITE_DISCOVERY_TIMEOUT_MS = 12000;
+const RANDOM_SITE_DISCOVERY_TIMEOUT_MS = 8000;
 const DIRECT_SITE_DISCOVERY_TIMEOUT_MS = 22000;
-const BACKGROUND_SITE_LIMIT = 16;
+const BACKGROUND_SITE_LIMIT = 24;
 const BACKGROUND_READY_PER_SITE = 2;
+const BACKGROUND_CONCURRENCY = 4;
+const BUFFER_LOW_WATER = 12;
+const BUFFER_TARGET = 20;
 
 class ArticlePrefetcher {
   constructor({ siteStore, historyStore, articleCache, extractReaderArticle, siteHealthStore }) {
@@ -21,7 +24,7 @@ class ArticlePrefetcher {
 
   start() {
     if (!isBackgroundWarmupDisabled()) {
-      this.startBackgroundWarmup();
+      this.ensureWarmBuffer();
     }
     if (!this.currentPromise) {
       this.currentPromise = this.prepareNext().catch((error) => ({
@@ -40,16 +43,48 @@ class ArticlePrefetcher {
     this.currentPromise = null;
   }
 
+  async tryGetCachedReady({ excludeUrls = [] } = {}) {
+    if (!this.siteStore?.listActiveSites || !this.articleCache?.getAnyReady) return null;
+    const sites = await this.siteStore.listActiveSites();
+    if (!sites.length) return null;
+    this.historyStore?.setActiveSiteIds?.(sites.map((site) => site.id));
+    const readUrls = await this.getReadUrlSet({ extraExcludeUrls: excludeUrls });
+    const cached = await this.articleCache.getAnyReady(sites.map((site) => site.id), readUrls);
+    if (!cached) return null;
+    return {
+      site: cached.site,
+      article: cached.article,
+      readerArticle: cached.readerArticle,
+      readerError: null,
+      skippedSites: [],
+      sites,
+      cacheHit: true
+    };
+  }
+
   async consume(options = {}) {
     const excludeUrls = Array.isArray(options.excludeUrls) ? [...options.excludeUrls] : [];
-    let result = excludeUrls.length
-      ? await this.prepareNext({ excludeUrls })
-      : await this.start();
-    if (result?.article?.url && excludeUrls.includes(result.article.url)) {
+    const excludeSet = new Set(excludeUrls);
+
+    let result = await this.tryGetCachedReady({ excludeUrls });
+    if (!result && this.currentPromise) {
+      const prefetched = await this.currentPromise;
+      if (prefetched?.article?.url && prefetched?.readerArticle && !excludeSet.has(prefetched.article.url)) {
+        result = prefetched;
+      }
+    }
+    if (!result) {
+      result = await this.prepareNext({ excludeUrls });
+    }
+    if (result?.article?.url && excludeSet.has(result.article.url)) {
       this.currentPromise = null;
       result = await this.prepareNext({ excludeUrls });
     }
+
     this.currentPromise = null;
+    if (!isBackgroundWarmupDisabled()) {
+      this.ensureWarmBuffer();
+    }
     this.start();
     return result;
   }
@@ -84,44 +119,44 @@ class ArticlePrefetcher {
     const candidateSites = await this.historyStore.chooseUnusedSites(sites, Math.min(sites.length, 8));
     const skippedSites = [];
 
-    const siteResults = await Promise.allSettled(
-      candidateSites.map(async (site) => ({
-        site,
-        articles: await this.getCandidatesForSite(site, 8, RANDOM_SITE_DISCOVERY_TIMEOUT_MS)
-      }))
-    );
-
-    for (const result of siteResults) {
-      if (result.status !== "fulfilled" || !result.value.articles.length) {
-        if (result.status === "fulfilled") {
-          skippedSites.push({
-            siteTitle: result.value.site.title,
-            reason: "No article-level URL found"
-          });
-        }
-        continue;
+    const winner = await raceCandidateSites(candidateSites, async (site, isAlreadyWon) => {
+      const articles = await this.getCandidatesForSite(site, 8, RANDOM_SITE_DISCOVERY_TIMEOUT_MS);
+      if (!articles.length) {
+        skippedSites.push({
+          siteTitle: site.title,
+          reason: "No article-level URL found"
+        });
+        return null;
       }
 
-      const { site, articles } = result.value;
-      for (const article of articles.filter((item) => !readUrls.has(item.url))) {
+      const unread = articles.filter((item) => !readUrls.has(item.url));
+      for (const article of unread) {
+        if (await this.articleCache.isRecentlyFailed?.(article.url)) continue;
         try {
           const readerArticle = await this.extractAndCache(site, article);
-          return {
-            site,
-            article,
-            readerArticle,
-            readerError: null,
-            skippedSites,
-            sites
-          };
+          return { site, article, readerArticle };
         } catch (error) {
+          await this.articleCache.putFailed?.(site, article, error).catch?.(() => {});
           skippedSites.push({
             siteTitle: site.title,
             articleUrl: article.url,
             reason: error.message
           });
+          if (isAlreadyWon()) return null;
         }
       }
+      return null;
+    });
+
+    if (winner) {
+      return {
+        site: winner.site,
+        article: winner.article,
+        readerArticle: winner.readerArticle,
+        readerError: null,
+        skippedSites,
+        sites
+      };
     }
 
     return {
@@ -185,6 +220,24 @@ class ArticlePrefetcher {
     };
   }
 
+  ensureWarmBuffer() {
+    if (isBackgroundWarmupDisabled() || this.backgroundPromise) return;
+    if (!this.siteStore?.listActiveSites || !this.articleCache?.countReady) {
+      this.startBackgroundWarmup();
+      return;
+    }
+    this.siteStore.listActiveSites()
+      .then(async (sites) => {
+        if (!sites.length) return;
+        const readUrls = await this.getReadUrlSet();
+        const ready = await this.articleCache.countReady(sites.map((site) => site.id), readUrls);
+        if (ready < BUFFER_LOW_WATER) {
+          this.startBackgroundWarmup();
+        }
+      })
+      .catch(() => {});
+  }
+
   startBackgroundWarmup() {
     if (this.backgroundPromise) return;
     this.backgroundPromise = this.warmLibrary()
@@ -197,20 +250,29 @@ class ArticlePrefetcher {
   async warmLibrary() {
     const sites = await this.siteStore.listActiveSites();
     if (!sites.length) return;
+    const readUrls = await this.getReadUrlSet();
+    const siteIds = sites.map((site) => site.id);
+    let totalReady = (await this.articleCache.countReady?.(siteIds, readUrls)) || 0;
+    if (totalReady >= BUFFER_TARGET) return;
+
     const candidateSites = shuffle(sites).slice(0, BACKGROUND_SITE_LIMIT);
-    await settleWithConcurrency(candidateSites, 3, async (site) => {
+    await settleWithConcurrency(candidateSites, BACKGROUND_CONCURRENCY, async (site) => {
+      if (totalReady >= BUFFER_TARGET) return;
       const articles = await this.getCandidatesForSite(site, 8, RANDOM_SITE_DISCOVERY_TIMEOUT_MS);
-      let readyCount = 0;
+      let readyForSite = 0;
       for (const article of articles) {
-        if (readyCount >= BACKGROUND_READY_PER_SITE) break;
+        if (readyForSite >= BACKGROUND_READY_PER_SITE || totalReady >= BUFFER_TARGET) break;
+        if (readUrls.has(article.url)) continue;
+        if (await this.articleCache.isRecentlyFailed?.(article.url)) continue;
         const cached = await this.articleCache.getArticle(article.url);
         if (cached) {
-          readyCount += 1;
+          readyForSite += 1;
           continue;
         }
         try {
           await this.extractAndCache(site, article);
-          readyCount += 1;
+          readyForSite += 1;
+          totalReady += 1;
         } catch (error) {
           await this.articleCache.putFailed(site, article, error);
         }
@@ -287,6 +349,34 @@ class ArticlePrefetcher {
     await this.historyStore.markSiteVisited(site);
     await this.historyStore.markOpened(site, article);
   }
+}
+
+async function raceCandidateSites(sites, worker) {
+  if (!sites.length) return null;
+  return new Promise((resolve) => {
+    let settled = false;
+    let remaining = sites.length;
+    const isAlreadyWon = () => settled;
+
+    for (const site of sites) {
+      Promise.resolve()
+        .then(() => worker(site, isAlreadyWon))
+        .then((result) => {
+          if (!settled && result) {
+            settled = true;
+            resolve(result);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          remaining -= 1;
+          if (!settled && remaining <= 0) {
+            settled = true;
+            resolve(null);
+          }
+        });
+    }
+  });
 }
 
 async function settleWithConcurrency(items, concurrency, worker) {

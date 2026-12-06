@@ -101,7 +101,7 @@ module.exports = function ({ test, fs, path, assert }) {
       for (let n = 0; !inspectStarted && n < 40; n++) await new Promise(resolve => setImmediate(resolve));
       assert.equal(inspectStarted, true, $("status").textContent);
       assert.equal(d.querySelector(".document-prose").textContent, "早潮和晚潮。");
-      assert.equal($("nextButton").disabled, true, "next is still gated against duplicate requests");
+      assert.equal($("nextButton").disabled, false, "next is not blocked by background origin inspection");
       $("readerModeView").focus();
       assert.equal(shortcut(), false, "the first shortcut is consumed; no retry is needed");
       assert.equal(d.activeElement, $("articleFind"));

@@ -887,11 +887,24 @@ async function requestNextReading({ pendingStatus, fetchReading, action = "next"
   const hasCurrent = Boolean(state.currentArticle);
   const savedScrollTop = elements.readerModeView?.scrollTop || 0;
   setBusy(true);
-  setStatus(pendingStatus);
+  let pendingTimer = null;
+  if (hasCurrent && pendingStatus) {
+    pendingTimer = setTimeout(() => {
+      if (nextReadingSession.isCurrent(generation) && state.busy) {
+        setStatus(pendingStatus);
+      }
+    }, 260);
+  } else if (pendingStatus) {
+    setStatus(pendingStatus);
+  }
   if (!hasCurrent) renderReaderLoading();
 
   try {
     const result = await fetchReading();
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+    }
     const settled = window.NextReadingSession.settleRequest(
       nextReadingSession,
       generation,
@@ -901,6 +914,10 @@ async function requestNextReading({ pendingStatus, fetchReading, action = "next"
     if (!settled.accepted) return;
     await applySettledReading(settled, result);
   } catch (error) {
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+    }
     const settled = window.NextReadingSession.settleRequest(
       nextReadingSession,
       generation,
@@ -910,6 +927,7 @@ async function requestNextReading({ pendingStatus, fetchReading, action = "next"
     if (!settled.accepted) return;
     await applySettledReading(settled, null);
   } finally {
+    if (pendingTimer) clearTimeout(pendingTimer);
     if (nextReadingSession.isCurrent(generation)) setBusy(false);
   }
 
@@ -935,16 +953,17 @@ async function applyNextReadingView(view, { savedScrollTop } = {}) {
     state.bypassUrls = [];
     state.nextReadingFailedUrl = "";
     renderCurrentReading();
-    await window.LibrarySourcesUI?.refreshSites?.();
     renderReaderArticle(view.nextReading.readerArticle);
     showReader();
+    setStatus("");
     window.ShelfUI?.rememberRecentArticle?.();
-    await inspectPaywall();
     window.ReadingLoopView?.setReliableEnd?.({
-      paywalled: Boolean(state.paywallDetection?.paywalled),
+      paywalled: false,
       infiniteOrUnknownEnd: false
     });
     window.ReadingLoopView?.setSkipLabel?.(true);
+    window.LibrarySourcesUI?.refreshSites?.().catch?.(() => {});
+    void inspectPaywall(state.currentArticle?.url);
     return;
   }
 
@@ -1159,13 +1178,18 @@ function renderReadingProgress(progress) {
   updateRemainingReadingTime(completion, false);
 }
 
-async function inspectPaywall() {
-  if (!state.currentArticle?.url) return;
+async function inspectPaywall(expectedUrl = state.currentArticle?.url) {
+  if (!expectedUrl || state.currentArticle?.url !== expectedUrl) return;
 
   try {
-    const result = await window.readerApi.inspectArticle(state.currentArticle.url);
+    const result = await window.readerApi.inspectArticle(expectedUrl);
+    if (state.currentArticle?.url !== expectedUrl) return;
     state.bypassUrls = result.bypassUrls || [];
     state.paywallDetection = result;
+    window.ReadingLoopView?.setReliableEnd?.({
+      paywalled: Boolean(result.paywalled),
+      infiniteOrUnknownEnd: false
+    });
     if (result.paywalled && result.outcome === "paywall") {
       renderReaderNotice("");
       await openConfiguredMirrorOnce();
@@ -1180,6 +1204,7 @@ async function inspectPaywall() {
       ? `原文未能打开（${reason}），未当作付费墙，也未改开镜像。`
       : `未能确认是否有付费墙（${reason}），仍显示原文，未改开镜像。`);
   } catch (error) {
+    if (state.currentArticle?.url !== expectedUrl) return;
     setStatus(`原文检测失败：${error.message}。未当作付费墙，也未改开镜像。`);
   }
 }
@@ -1229,6 +1254,9 @@ function renderReaderArticle(article, resume = null) {
   resetReaderScroll();
   elements.readerArticle.removeAttribute("aria-busy");
   elements.readerArticle.classList.add("editorial-paper");
+  elements.readerArticle.classList.remove("reader-article-enter");
+  void elements.readerArticle.offsetWidth;
+  elements.readerArticle.classList.add("reader-article-enter");
   elements.readerArticle.innerHTML = `
     <div class="article-eyebrow">${isQueued ? "稍后读" : "今日精选"} · ${escapeHtml(hostname)}</div>
     <h1 class="editorial-title">${escapeHtml(article.title)}</h1>
@@ -2090,7 +2118,7 @@ async function applyLoopResult(result) {
   if (result?.mode === "replace") {
     await presentPickedReading(result);
     window.ReadingLoopView?.setSkipLabel?.(true);
-    setStatus("已换一篇");
+    setStatus("");
     return;
   }
   if (result?.mode === "end") {
@@ -2199,11 +2227,11 @@ async function presentPickedReading(result, { resume = null } = {}) {
     showReader();
     setStatus("已找到文章，但阅读模式解析失败；你仍可查看原文。");
   }
-  await inspectPaywall();
   window.ReadingLoopView?.setReliableEnd?.({
-    paywalled: Boolean(state.paywallDetection?.paywalled),
+    paywalled: false,
     infiniteOrUnknownEnd: false
   });
+  void inspectPaywall(state.currentArticle?.url);
 }
 
 function paintCurrentMarks(marks) {

@@ -44,24 +44,48 @@ class ArticleCache {
     }
   }
 
+  async loadForRead() {
+    if (this.memoryCache) return this.memoryCache;
+    return this.load();
+  }
+
   async save(cache) {
     const normalized = normalizeCache(cache);
     normalized.updatedAt = new Date().toISOString();
     prune(normalized);
+    this.memoryCache = normalized;
     this.writePromise = this.writePromise.catch(() => {}).then(async () => {
       const meta = await writeJsonAtomic(this.filePath, normalized);
       logCache("cache_write_complete", meta);
-      this.memoryCache = normalized;
     });
     return this.writePromise;
   }
 
   async getReadyForSite(siteId, readUrls = new Set()) {
-    const cache = await this.load();
+    const cache = await this.loadForRead();
     const urls = cache.candidatesBySite[siteId]?.items?.map((item) => item.url) || [];
-    const ready = urls
-      .map((url) => cache.articlesByUrl[url])
-      .filter((item) => isReady(item) && !readUrls.has(item.article.url));
+    const seen = new Set();
+    const ready = [];
+    for (const url of urls) {
+      const item = cache.articlesByUrl[url];
+      if (isReady(item) && !readUrls.has(item.article.url) && !seen.has(item.article.url)) {
+        seen.add(item.article.url);
+        ready.push(item);
+      }
+    }
+    if (!ready.length) {
+      for (const item of Object.values(cache.articlesByUrl || {})) {
+        if (
+          item?.site?.id === siteId &&
+          isReady(item) &&
+          !readUrls.has(item.article.url) &&
+          !seen.has(item.article.url)
+        ) {
+          seen.add(item.article.url);
+          ready.push(item);
+        }
+      }
+    }
     return randomItem(ready);
   }
 
@@ -74,8 +98,32 @@ class ArticleCache {
     return null;
   }
 
+  async countReady(siteIds, readUrls = new Set()) {
+    const cache = await this.loadForRead();
+    const allowed = new Set(siteIds);
+    const seen = new Set();
+    for (const item of Object.values(cache.articlesByUrl || {})) {
+      if (
+        item?.site?.id &&
+        allowed.has(item.site.id) &&
+        isReady(item) &&
+        !readUrls.has(item.article.url)
+      ) {
+        seen.add(item.article.url);
+      }
+    }
+    return seen.size;
+  }
+
+  async isRecentlyFailed(url, ttlMs = 3 * 60 * 60 * 1000) {
+    const cache = await this.loadForRead();
+    const item = cache.articlesByUrl[url];
+    if (!item || item.status !== "failed") return false;
+    return Date.now() - Date.parse(item.fetchedAt || 0) < ttlMs;
+  }
+
   async getFreshCandidates(siteId) {
-    const cache = await this.load();
+    const cache = await this.loadForRead();
     const entry = cache.candidatesBySite[siteId];
     const ttl = entry?.items?.length ? CANDIDATE_TTL_MS : EMPTY_CANDIDATE_TTL_MS;
     if (!entry || Date.now() - Date.parse(entry.fetchedAt || 0) > ttl) {
@@ -85,7 +133,7 @@ class ArticleCache {
   }
 
   async hasFreshCandidateEntry(siteId) {
-    const cache = await this.load();
+    const cache = await this.loadForRead();
     const entry = cache.candidatesBySite[siteId];
     const ttl = entry?.items?.length ? CANDIDATE_TTL_MS : EMPTY_CANDIDATE_TTL_MS;
     return Boolean(entry && Date.now() - Date.parse(entry.fetchedAt || 0) <= ttl);
@@ -144,7 +192,7 @@ class ArticleCache {
   }
 
   async getArticle(url) {
-    const cache = await this.load();
+    const cache = await this.loadForRead();
     const item = cache.articlesByUrl[url];
     return isReady(item) ? item : null;
   }

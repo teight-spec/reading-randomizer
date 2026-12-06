@@ -754,6 +754,105 @@ test("ArticlePrefetcher does not auto-import Chrome bookmarks when library is em
   }
 });
 
+test("ArticlePrefetcher.consume serves cached unread articles immediately even with excludeUrls", async () => {
+  const { ArticlePrefetcher } = require("../src/main/services/articlePrefetcher");
+  const { ArticleCache } = require("../src/main/services/articleCache");
+  const previous = process.env.READER_DISABLE_BACKGROUND_WARMUP;
+  process.env.READER_DISABLE_BACKGROUND_WARMUP = "1";
+  try {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "reader-prefetch-cache-"));
+    const cache = new ArticleCache(dir);
+    const site = { id: "site-fast", title: "Fast Site", url: "https://fast.example/", domain: "fast.example" };
+    const artA = { title: "Article A", url: "https://fast.example/a" };
+    const artB = { title: "Article B", url: "https://fast.example/b" };
+    await cache.putReady(site, artA, { title: "Article A", url: artA.url, content: "<p>A</p>", textContent: "A ".repeat(80) });
+    await cache.putReady(site, artB, { title: "Article B", url: artB.url, content: "<p>B</p>", textContent: "B ".repeat(80) });
+
+    assert.equal(await cache.countReady([site.id], new Set([artA.url])), 1);
+    await cache.putFailed(site, { title: "Broken", url: "https://fast.example/broken" }, new Error("403"));
+    assert.equal(await cache.isRecentlyFailed("https://fast.example/broken"), true);
+
+    let networkCalls = 0;
+    const prefetcher = new ArticlePrefetcher({
+      siteStore: { listActiveSites: async () => [site] },
+      historyStore: {
+        setActiveSiteIds: () => {},
+        load: async () => ({ openedArticles: [], readArticles: [] }),
+        chooseUnusedSites: async () => {
+          networkCalls += 1;
+          return [];
+        }
+      },
+      articleCache: cache,
+      extractReaderArticle: async () => {
+        networkCalls += 1;
+        throw new Error("should not extract on cache hit");
+      },
+      siteHealthStore: null
+    });
+
+    const picked = await prefetcher.consume({ excludeUrls: [artA.url] });
+    assert.equal(picked.cacheHit, true);
+    assert.equal(picked.article.url, artB.url);
+    assert.equal(networkCalls, 0);
+  } finally {
+    if (previous === undefined) delete process.env.READER_DISABLE_BACKGROUND_WARMUP;
+    else process.env.READER_DISABLE_BACKGROUND_WARMUP = previous;
+  }
+});
+
+test("ArticlePrefetcher.prepareNext races sites so one slow site never blocks a fast site", async () => {
+  const { ArticlePrefetcher } = require("../src/main/services/articlePrefetcher");
+  const { ArticleCache } = require("../src/main/services/articleCache");
+  const previous = process.env.READER_DISABLE_BACKGROUND_WARMUP;
+  process.env.READER_DISABLE_BACKGROUND_WARMUP = "1";
+  try {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "reader-prefetch-race-"));
+    const cache = new ArticleCache(dir);
+    const slowSite = { id: "slow", title: "Slow", url: "https://slow.example/", domain: "slow.example" };
+    const fastSite = { id: "fast", title: "Fast", url: "https://fast.example/", domain: "fast.example" };
+    let releaseSlow;
+    const slowGate = new Promise((resolve) => {
+      releaseSlow = resolve;
+    });
+
+    const prefetcher = new ArticlePrefetcher({
+      siteStore: { listActiveSites: async () => [slowSite, fastSite] },
+      historyStore: {
+        setActiveSiteIds: () => {},
+        load: async () => ({ openedArticles: [], readArticles: [] }),
+        chooseUnusedSites: async () => [slowSite, fastSite]
+      },
+      articleCache: cache,
+      extractReaderArticle: async (url) => ({
+        title: "Fast Story",
+        url,
+        content: "<p>Fast body</p>",
+        textContent: "Fast body ".repeat(60)
+      }),
+      siteHealthStore: null
+    });
+
+    prefetcher.getCandidatesForSite = async (site) => {
+      if (site.id === "slow") {
+        await slowGate;
+        return [];
+      }
+      return [{ title: "Fast Story", url: "https://fast.example/story-1" }];
+    };
+
+    const startedAt = Date.now();
+    const picked = await prefetcher.prepareNext();
+    const elapsedMs = Date.now() - startedAt;
+    releaseSlow();
+    assert.equal(picked.article.url, "https://fast.example/story-1");
+    assert.ok(elapsedMs < 500, `Expected race to return fast without waiting for slow site, took ${elapsedMs}ms`);
+  } finally {
+    if (previous === undefined) delete process.env.READER_DISABLE_BACKGROUND_WARMUP;
+    else process.env.READER_DISABLE_BACKGROUND_WARMUP = previous;
+  }
+});
+
 test("FallbackStormProtector suppresses repeated expensive browser fallback", () => {
   const { FallbackStormProtector } = require("../src/main/services/fallbackStormProtector");
   const protector = new FallbackStormProtector({ windowMs: 1000, expensiveBudget: 12 });
