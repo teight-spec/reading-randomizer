@@ -7,7 +7,9 @@
   const SKIP = /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|BUTTON)$/;
   const MAX_CHARS = 750_000, MAX_NODES = 50_000, MAX_MATCHES = 20_000;
   const HIGHLIGHT = "suiyue-find-current";
-  const fold = value => value.replace(/[A-Z]/g, char => char.toLowerCase());
+  const UPPER = /[A-Z]/;
+  const NON_SPACE = /\S+/gu;
+  const fold = value => (UPPER.test(value) ? value.replace(/[A-Z]/g, char => char.toLowerCase()) : value);
   const normalize = value => fold(String(value ?? "").slice(0, 500).replace(/\s+/gu, " ").trim());
   const scopes = new WeakMap();
 
@@ -31,10 +33,12 @@
       }
       if (node.nodeType !== 3) continue;
       const data = node.data;
-      const originalLength = data.length, inspected = data.slice(0, maxChars + 2);
-      for (const match of inspected.matchAll(/\s+|[^\s]+/gu)) {
+      const originalLength = data.length, inspected = originalLength > maxChars + 2 ? data.slice(0, maxChars + 2) : data;
+      NON_SPACE.lastIndex = 0;
+      let prevEnd = 0, match;
+      while ((match = NON_SPACE.exec(inspected))) {
+        if (match.index > prevEnd) space = length > 0;
         const word = match[0];
-        if (/\s/u.test(word[0])) { space = length > 0; continue; }
         let budget = maxChars - length - (space ? 1 : 0);
         if (budget < word.length) {
           partial = true;
@@ -42,12 +46,15 @@
         }
         if (budget <= 0) { partial = true; break; }
         if (space) { parts.push(" "); length++; space = false; }
-        const end = length + Math.min(budget, word.length);
+        const sliceLen = Math.min(budget, word.length);
+        const end = length + sliceLen;
         runs.push({ node, start: length, end, offset: match.index });
-        parts.push(fold(word.slice(0, end - length)));
+        parts.push(fold(sliceLen === word.length ? word : word.slice(0, sliceLen)));
         length = end;
+        prevEnd = match.index + word.length;
         if (partial) break;
       }
+      if (!partial && prevEnd < inspected.length) space = length > 0;
       if (partial || originalLength !== inspected.length) { partial = true; break; }
     }
     return { text: parts.join(""), runs, partial };
@@ -159,6 +166,15 @@
         toggle.setAttribute("aria-expanded", "true");
         // Opening the inspector changes available height but not the starting text.
         move(lookup.top);
+        // Pre-warm the index on the next idle/animation tick while the user types.
+        if (!index && body) {
+          const targetBody = body;
+          setTimeout(() => {
+            if (isOpen() && body === targetBody && !index) {
+              index = buildIndex(body, { plainText });
+            }
+          }, 0);
+        }
       }
       if (query !== undefined) {
         names.Find.value = query;
