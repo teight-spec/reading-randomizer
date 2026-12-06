@@ -175,10 +175,10 @@ class ReadingLoopService {
       if (earlyResult.pendingInvite?.articleUrl) {
         const payload = await this.loadArticle(earlyResult.pendingInvite.articleUrl, { resume: false });
         const inviteReason = earlyResult.pendingInvite.inviteReason || this.reasonFor(payload);
-        return this.wrap("invite", payload, earlyResult, { inviteKind: "nextAfterCross", inviteReason });
+        return this.wrap("invite", await this.withConfiguredSources(payload), earlyResult, { inviteKind: "nextAfterCross", inviteReason });
       }
       await this.log("cross_noop", {});
-      return { mode: "noop", loop: earlyResult };
+      return this.wrap("noop", await this.withConfiguredSources({}), earlyResult);
     }
 
     const snapshot = await this.persistCrossedSnapshot(crossed, progress);
@@ -234,9 +234,35 @@ class ReadingLoopService {
     if (next.pendingInvite?.articleUrl) {
       const article = await this.loadArticle(next.pendingInvite.articleUrl, { resume: false });
       const inviteReason = next.pendingInvite.inviteReason || this.reasonFor(article);
-      return this.wrap("invite", article, next, { inviteKind: "nextAfterCross", inviteReason });
+      return this.wrap("invite", await this.withConfiguredSources(article), next, { inviteKind: "nextAfterCross", inviteReason });
     }
-    return { mode: "emptyAfterCross", loop: next };
+    return this.wrap("emptyAfterCross", await this.withConfiguredSources({}), next);
+  }
+
+  async openSite(site) {
+    if (!site || !this.articlePrefetcher?.prepareForSite) {
+      return this.withConfiguredSources({ site: null, article: null, readerArticle: null, readerError: "No valid article found for this site" });
+    }
+    const picked = await this.articlePrefetcher.prepareForSite(site);
+    if (!isReadablePickup(picked)) {
+      return this.withConfiguredSources(picked || { site, article: null, readerArticle: null, readerError: "No valid article found for this site" });
+    }
+    let assigned;
+    await this.store.mutate((latest) => {
+      const base = latest?.session?.ended ? startOpen(latest, Date.now()).state : latest;
+      assigned = assignCurrent(base, this.metaFromPayload(picked), {
+        via: "site",
+        enteredBody: true
+      });
+      return { state: assigned };
+    });
+    await this.markCurrentOpened(picked);
+    await this.log("open_site", { siteId: site.id, articleUrl: picked.article.url });
+    return {
+      ...(await this.withConfiguredSources(picked)),
+      marks: marksFor(assigned, picked.article.url),
+      loop: assigned
+    };
   }
 
   async accept() {

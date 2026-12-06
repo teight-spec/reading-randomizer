@@ -145,6 +145,15 @@ function sanitizeArticleHtml(html = "", baseUrl = "", { allowImages = true } = {
       }
     }
 
+    const commentWalker = document.createTreeWalker(document.body, dom.window.NodeFilter.SHOW_COMMENT);
+    const comments = [];
+    let commentNode = commentWalker.nextNode();
+    while (commentNode) {
+      comments.push(commentNode);
+      commentNode = commentWalker.nextNode();
+    }
+    for (const node of comments) node.remove();
+
     return document.body.innerHTML;
   } finally {
     dom.window.close();

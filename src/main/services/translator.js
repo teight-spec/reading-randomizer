@@ -23,6 +23,18 @@ class Translator {
     this.cache.clear();
   }
 
+  async resolveCacheNamespace() {
+    if (!this.groqTranslator || !this.settingsStore) return "default";
+    try {
+      const apiKey = await this.settingsStore.getGroqApiKey?.();
+      if (!apiKey) return "fallback";
+      const model = (await this.settingsStore.getModel?.()) || "groq";
+      return `groq:${model}`;
+    } catch {
+      return "default";
+    }
+  }
+
   async translate({ text, direction, articleId, selectionKey }) {
     const trimmed = (text || "").trim();
     if (!trimmed) {
@@ -34,7 +46,8 @@ class Translator {
 
     const target = resolveTargetLanguage(trimmed, direction);
     const source = "auto";
-    const cacheKey = makeTranslationKey({ articleId, selectionKey, source, target, text: trimmed });
+    const providerScope = await this.resolveCacheNamespace();
+    const cacheKey = makeTranslationKey({ articleId, selectionKey, source, target, text: trimmed, providerScope });
     if (this.cache.has(cacheKey)) {
       return {
         ...this.cache.get(cacheKey),
@@ -238,16 +251,23 @@ async function translateWithGoogle(text, source, target) {
 async function translateWithMyMemory(text, source, target) {
   const sourceLang = source === "auto" ? (containsChinese(text) ? "zh-CN" : "en") : source;
   const targetLang = target === "zh-CN" ? "zh-CN" : "en";
-  const url = new URL("https://api.mymemory.translated.net/get");
-  url.searchParams.set("q", text);
-  url.searchParams.set("langpair", `${sourceLang}|${targetLang}`);
-
-  const data = await requestJson(url.toString());
-  const translated = data.responseData?.translatedText;
-  if (!translated) {
-    throw new Error("empty MyMemory response");
+  const chunks = splitIntoChunks(text, 450);
+  const translatedChunks = [];
+  for (const chunk of chunks) {
+    const url = new URL("https://api.mymemory.translated.net/get");
+    url.searchParams.set("q", chunk);
+    url.searchParams.set("langpair", `${sourceLang}|${targetLang}`);
+    const data = await requestJson(url.toString());
+    if (data.responseStatus && Number(data.responseStatus) !== 200) {
+      throw new Error(data.responseDetails || `MyMemory error ${data.responseStatus}`);
+    }
+    const translated = String(data.responseData?.translatedText || "").trim();
+    if (!translated || /QUERY LENGTH LIMIT EXCEEDED|MYMEMORY WARNING/i.test(translated)) {
+      throw new Error(translated || "empty MyMemory response");
+    }
+    translatedChunks.push(translated);
   }
-  return translated;
+  return translatedChunks.join("\n\n");
 }
 
 function resolveTargetLanguage(text, direction = "auto") {
@@ -373,8 +393,9 @@ function containsChinese(text) {
   return /[\u3400-\u9fff]/.test(text);
 }
 
-function makeTranslationKey({ articleId = "global", selectionKey = "", source, target, text }) {
-  const material = selectionKey || `${articleId}:${source}:${target}:${text}`;
+function makeTranslationKey({ articleId = "global", selectionKey = "", source, target, text, providerScope = "" }) {
+  const base = selectionKey || `${articleId}:${source}:${target}:${text}`;
+  const material = providerScope && providerScope !== "default" ? `${providerScope}:${base}` : base;
   return hashTranslationKey(material);
 }
 

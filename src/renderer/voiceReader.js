@@ -12,9 +12,15 @@
   function detectTextLanguage(text = "") {
     const normalized = String(text || "").trim();
     if (!normalized) return "zh-CN";
+    const kanaCount = (normalized.match(/[\u3040-\u30ff]/g) || []).length;
+    if (kanaCount >= 2 || kanaCount / Math.max(normalized.length, 1) >= 0.05) return "ja-JP";
     const cjkCount = (normalized.match(/[\u3400-\u9fff]/g) || []).length;
     const ratio = cjkCount / Math.max(normalized.length, 1);
-    return ratio >= 0.12 ? "zh-CN" : "en-US";
+    if (ratio >= 0.12) return "zh-CN";
+    if (/[àâçéèêëîïôùûüÿœæ]/i.test(normalized) && /\b(le|la|les|des|une|dans|pour|avec|est|sont|mais|nous|vous)\b/i.test(normalized)) {
+      return "fr-FR";
+    }
+    return "en-US";
   }
 
   function pickBestVoice(voices = [], lang = "zh-CN") {
@@ -22,8 +28,9 @@
     // boundary; never pass article text to a remote or unspecified voice.
     const list = Array.isArray(voices) ? voices.filter(voice => voice?.localService === true) : [];
     if (!list.length) return null;
-    const isZh = String(lang || "").toLowerCase().startsWith("zh");
-    const prefix = isZh ? "zh" : "en";
+    const lowerLang = String(lang || "").toLowerCase();
+    const prefix = lowerLang.split("-")[0] || "en";
+    const isZh = prefix === "zh";
     const preferred = isZh ? PREFERRED_ZH_VOICES : PREFERRED_EN_VOICES;
 
     const matching = list.filter((v) => String(v?.lang || "").toLowerCase().startsWith(prefix));
@@ -159,6 +166,7 @@
     window.addEventListener("beforeunload", () => {
       stop({ silent: true });
     });
+    try { getSynth()?.getVoices?.(); } catch { /* warm up voices */ }
     updateUi();
   }
 
@@ -203,6 +211,18 @@
 
     let voices = [];
     try { voices = synth.getVoices?.() || []; } catch { /* no available voices */ }
+    if (!voices.length && typeof synth.addEventListener === "function" && !runtime.awaitedVoices) {
+      runtime.awaitedVoices = true;
+      const onVoices = () => {
+        synth.removeEventListener("voiceschanged", onVoices);
+        if (runtime.paragraphs.length) speakCurrent();
+      };
+      synth.addEventListener("voiceschanged", onVoices);
+      setTimeout(() => {
+        synth.removeEventListener("voiceschanged", onVoices);
+      }, 800);
+      return false;
+    }
     const voice = pickBestVoice(voices, item.lang);
     if (!voice) {
       stop({ silent: true });

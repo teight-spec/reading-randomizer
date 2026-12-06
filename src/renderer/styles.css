@@ -497,7 +497,6 @@ pre {
   overflow: auto;
   padding: 88px 30px 86px;
   background: transparent;
-  scroll-behavior: smooth;
 }
 
 .reading-progress {

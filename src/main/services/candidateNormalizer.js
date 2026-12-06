@@ -3,7 +3,7 @@ const { looksLikeArticleUrl, isSponsoredLike } = require("./candidateFilter");
 function normalizeArticle(siteUrl, article) {
   try {
     const url = normalizeArticleUrl(new URL(article.url, siteUrl).toString());
-    if (!looksLikeArticleUrl(url)) return null;
+    if (!looksLikeArticleUrl(url, { fromFeed: Boolean(article?.fromFeed) })) return null;
     if (isSponsoredLike(article.title, url)) return null;
     return {
       ...article,

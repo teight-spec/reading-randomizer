@@ -178,25 +178,38 @@
 
   function wrapFirstTextOccurrence(root, quote, markId) {
     const document = root.ownerDocument;
-    if (!document) return false;
+    if (!document || !quote) return false;
     const walker = document.createTreeWalker(root, document.defaultView.NodeFilter.SHOW_TEXT);
+    const segments = [];
+    let fullText = "";
     let node = walker.nextNode();
     while (node) {
-      const text = node.nodeValue || "";
-      const at = text.indexOf(quote);
-      if (at >= 0) {
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, at + quote.length);
-        const mark = document.createElement("mark");
-        mark.className = "reading-inline-mark";
-        mark.dataset.markId = markId;
-        range.surroundContents(mark);
-        return true;
+      const value = node.nodeValue || "";
+      if (value.length) {
+        segments.push({ node, start: fullText.length, end: fullText.length + value.length });
+        fullText += value;
       }
       node = walker.nextNode();
     }
-    return false;
+    const at = fullText.indexOf(quote);
+    if (at < 0) return false;
+    const matchEnd = at + quote.length;
+    const touched = segments.filter((seg) => seg.end > at && seg.start < matchEnd);
+    if (!touched.length) return false;
+    for (let index = touched.length - 1; index >= 0; index -= 1) {
+      const seg = touched[index];
+      const localStart = Math.max(0, at - seg.start);
+      const localEnd = Math.min(seg.end - seg.start, matchEnd - seg.start);
+      if (localEnd <= localStart) continue;
+      const range = document.createRange();
+      range.setStart(seg.node, localStart);
+      range.setEnd(seg.node, localEnd);
+      const mark = document.createElement("mark");
+      mark.className = "reading-inline-mark";
+      mark.dataset.markId = markId;
+      range.surroundContents(mark);
+    }
+    return true;
   }
 
   function scrollToMark(articleElement, scrollElement, mark) {
@@ -204,8 +217,12 @@
     const node = articleElement.querySelector(`mark[data-mark-id="${cssEscape(mark.id)}"]`);
     if (!node) return false;
     const scroller = scrollElement || articleElement;
-    const top = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 48;
-    scroller.scrollTop = Math.max(0, top);
+    const top = Math.max(0, node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 48);
+    if (typeof scroller.scrollTo === "function") {
+      scroller.scrollTo({ top, behavior: "instant" });
+    } else {
+      scroller.scrollTop = top;
+    }
     node.classList.add("is-focused");
     return true;
   }

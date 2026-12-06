@@ -114,13 +114,18 @@
 }
 
 .reading-bookmark {
-  width: min(100%, var(--reader-width));
-  margin: 12px auto 8px;
+  position: fixed;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  z-index: 25;
+  width: min(560px, calc(100vw - 48px));
+  margin: 0;
   padding: 16px 18px 18px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 10px;
   background: var(--surface-strong);
-  box-shadow: 0 10px 24px rgba(45, 32, 24, 0.08);
+  box-shadow: 0 14px 36px rgba(45, 32, 24, 0.16);
   touch-action: pan-y;
 }
 

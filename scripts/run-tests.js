@@ -853,6 +853,35 @@ test("ArticlePrefetcher.prepareNext races sites so one slow site never blocks a 
   }
 });
 
+test("candidateFilter allows single-segment RSS feed slugs while still blocking homepages and tags", () => {
+  const { looksLikeArticleUrl } = require("../src/main/services/candidateFilter");
+  assert.equal(looksLikeArticleUrl("https://www.quantamagazine.org/how-prime-numbers-behave-20261201/", { fromFeed: true }), true);
+  assert.equal(looksLikeArticleUrl("https://lithub.com/the-art-of-slow-reading/", { fromFeed: true }), true);
+  assert.equal(looksLikeArticleUrl("https://www.quantamagazine.org/", { fromFeed: true }), false);
+  assert.equal(looksLikeArticleUrl("https://www.quantamagazine.org/tag/math/", { fromFeed: true }), false);
+});
+
+test("GroqTranslator omits reasoning_effort for Llama models and does not burn budget on HTTP 400", async () => {
+  const { GroqTranslator } = require("../src/main/services/groqTranslator");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "groq-llama-"));
+  let sentBody = null;
+  const translator = new GroqTranslator({
+    settingsStore: {
+      filePath: path.join(dir, "secure-settings.json"),
+      getGroqApiKey: async () => "test-groq-key-long-enough",
+      getModel: async () => "llama-3.3-70b-versatile",
+      getPublicSettings: async () => ({ translationConsent: true })
+    },
+    request: async (_url, opts) => {
+      sentBody = JSON.parse(opts.body);
+      return { ok: false, status: 400, text: '{"error":{"message":"bad request"}}' };
+    }
+  });
+  await assert.rejects(() => translator.translate({ text: "Hello world", target: "zh-CN" }));
+  assert.equal("reasoning_effort" in sentBody, false);
+  assert.equal(translator.getBudgetStatus().requestsUsed, 0);
+});
+
 test("FallbackStormProtector suppresses repeated expensive browser fallback", () => {
   const { FallbackStormProtector } = require("../src/main/services/fallbackStormProtector");
   const protector = new FallbackStormProtector({ windowMs: 1000, expensiveBudget: 12 });

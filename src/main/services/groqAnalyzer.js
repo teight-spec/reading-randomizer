@@ -40,9 +40,11 @@ class GroqAnalyzer {
         }
       ],
       response_format: { type: "json_object" },
-      reasoning_effort: "none",
       max_completion_tokens: 1800
     };
+    if (/^(qwen\/qwen3|openai\/gpt-oss)/i.test(String(model || ""))) {
+      payload.reasoning_effort = "none";
+    }
 
     const response = await this.request(GROQ_ENDPOINT, {
       method: "POST",

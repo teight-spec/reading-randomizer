@@ -111,12 +111,12 @@ button {
     transform var(--dur-instant) var(--ease-standard);
 }
 
-button:hover:not(:disabled) {
+:where(button):hover:not(:disabled) {
   border-color: var(--accent-hover);
   background: var(--accent-hover);
 }
 
-button:active:not(:disabled) {
+:where(button):active:not(:disabled) {
   border-color: var(--accent-press);
   background: var(--accent-press);
   transform: scale(0.975);

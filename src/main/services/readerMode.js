@@ -461,7 +461,7 @@ function extractBySelectors(url, html, fallbackPublishedAt, diagnostics = {}, { 
           text,
           paragraphs,
           length: text.length,
-          domIndex: domOrderIndex(node)
+          domIndex: domOrderIndex($, node)
         });
       }
     });
@@ -519,6 +519,10 @@ function extractBySelectors(url, html, fallbackPublishedAt, diagnostics = {}, { 
 
 function withDiagnostics(article, diagnostics) {
   article.content = sanitizeArticleHtml(article.content, article.url);
+  const sanitizedText = extractReadableParagraphText(article.content);
+  if (sanitizedText) {
+    article.textContent = sanitizedText;
+  }
   const quality = evaluateExtractionQuality(article);
   article.diagnostics = {
     ...diagnostics,
@@ -528,6 +532,22 @@ function withDiagnostics(article, diagnostics) {
   return article;
 }
 
+function extractReadableParagraphText(html) {
+  if (!html) return "";
+  try {
+    const $ = cheerio.load(html);
+    const blocks = [];
+    $("p, h1, h2, h3, h4, h5, h6, blockquote, li, pre").each((_, el) => {
+      const text = cleanText($(el).text());
+      if (text) blocks.push(text);
+    });
+    if (blocks.length) return blocks.join("\n\n");
+    return cleanText($.root().text());
+  } catch {
+    return cleanText(String(html).replace(/<[^>]+>/g, " "));
+  }
+}
+
 function removeCheerioNoise($) {
   $(
     [
@@ -535,9 +555,19 @@ function removeCheerioNoise($) {
       "style",
       "noscript",
       "iframe",
+      "video",
+      "audio",
+      "header",
       "aside",
       "nav",
       "footer",
+      "[role='navigation']",
+      "[role='banner']",
+      "a[href^='#main']",
+      "a[href^='#content']",
+      ".skip-link",
+      ".sr-only",
+      ".visually-hidden",
       "[class*='advert']",
       "[class*='paywall']",
       "[class*='modal']",
@@ -605,15 +635,11 @@ function mergeContentBlocks(blocks = []) {
   };
 }
 
-function domOrderIndex(node) {
+function domOrderIndex($, node) {
   try {
-    const el = node.get(0);
-    if (!el || !el.ownerDocument) return Number.MAX_SAFE_INTEGER;
-    const walker = el.ownerDocument.createTreeWalker(el.ownerDocument.body || el.ownerDocument.documentElement, 1);
-    let index = 0;
-    while (walker.nextNode()) {
-      if (walker.currentNode === el) return index;
-      index += 1;
+    if ($ && node) {
+      const idx = $("*").index(node);
+      if (idx >= 0) return idx;
     }
   } catch {
     // Ignore and fall back.
@@ -653,6 +679,16 @@ function removeKnownNoise(document) {
     "style",
     "noscript",
     "iframe",
+    "video",
+    "audio",
+    "header",
+    "[role='navigation']",
+    "[role='banner']",
+    "a[href^='#main']",
+    "a[href^='#content']",
+    ".skip-link",
+    ".sr-only",
+    ".visually-hidden",
     "[class*='cookie']",
     "[id*='cookie']",
     "[class*='banner']",
@@ -684,14 +720,34 @@ function removeKnownNoise(document) {
   }
 }
 
+function firstSrcFromSrcset(srcset) {
+  const candidates = String(srcset || "")
+    .split(",")
+    .map((entry) => entry.trim().split(/\s+/)[0])
+    .filter((candidate) => candidate && !candidate.startsWith("data:"));
+  return candidates[candidates.length - 1] || candidates[0] || "";
+}
+
 function normalizeMedia(document) {
   for (const img of document.querySelectorAll("img")) {
     img.removeAttribute("width");
     img.removeAttribute("height");
     img.removeAttribute("style");
-    const dataSrc = img.getAttribute("data-src") || img.getAttribute("data-original") || img.getAttribute("data-lazy-src");
-    if (dataSrc && !img.getAttribute("src")) {
-      img.setAttribute("src", dataSrc);
+    const currentSrc = String(img.getAttribute("src") || "").trim();
+    const isPlaceholder = !currentSrc || currentSrc.startsWith("data:");
+    if (isPlaceholder) {
+      const pictureSource = img.closest?.("picture")?.querySelector("source[srcset], source[data-srcset]");
+      const candidate =
+        img.getAttribute("data-src") ||
+        img.getAttribute("data-original") ||
+        img.getAttribute("data-lazy-src") ||
+        img.getAttribute("data-hi-res-src") ||
+        firstSrcFromSrcset(img.getAttribute("data-srcset")) ||
+        firstSrcFromSrcset(img.getAttribute("srcset")) ||
+        firstSrcFromSrcset(pictureSource?.getAttribute("data-srcset") || pictureSource?.getAttribute("srcset"));
+      if (candidate) {
+        img.setAttribute("src", candidate);
+      }
     }
   }
 }

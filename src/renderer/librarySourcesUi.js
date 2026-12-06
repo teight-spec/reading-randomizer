@@ -440,11 +440,20 @@
       if (action === "toggle") {
         await window.readerApi.updateBypassSource(sourceId, { enabled: !source.enabled });
       }
-      if (action === "up") {
-        await window.readerApi.updateBypassSource(sourceId, { priority: Math.max(1, Number(source.priority) - 1.5) });
-      }
-      if (action === "down") {
-        await window.readerApi.updateBypassSource(sourceId, { priority: Number(source.priority) + 1.5 });
+      if (action === "up" || action === "down") {
+        const sorted = [...sources].sort((a, b) => Number(a.priority || 0) - Number(b.priority || 0));
+        const index = sorted.findIndex((item) => item.id === sourceId);
+        const swapWith = action === "up" ? index - 1 : index + 1;
+        if (index >= 0 && swapWith >= 0 && swapWith < sorted.length) {
+          const reordered = [...sorted];
+          [reordered[index], reordered[swapWith]] = [reordered[swapWith], reordered[index]];
+          for (let i = 0; i < reordered.length; i += 1) {
+            const desired = i + 1;
+            if (Number(reordered[i].priority) !== desired) {
+              await window.readerApi.updateBypassSource(reordered[i].id, { priority: desired });
+            }
+          }
+        }
       }
       if (action === "delete") {
         if (!window.confirm("确定删除这个镜像来源吗？")) return;

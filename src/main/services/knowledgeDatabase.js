@@ -387,7 +387,11 @@ class KnowledgeDatabase {
       const rawHtml = String(readerArticle.content || "");
       const sanitizedHtml = rawHtml ? sanitizeArticleHtml(rawHtml, canonicalUrl) : "";
       let contentHtml = String(sanitizedHtml || "").trim();
-      let contentText = cleanText(readerArticle.textContent || "") || textFromHtml(contentHtml);
+      const htmlText = textFromHtml(contentHtml);
+      const rawText = cleanArticleText(readerArticle.textContent || "");
+      let contentText = (rawText && (rawText.includes("\n") || !htmlText.includes("\n") || rawText.length > htmlText.length * 1.5))
+        ? rawText
+        : (htmlText || rawText);
       if (!contentHtml && contentText) {
         contentHtml = `<p>${escapeHtml(contentText)}</p>`;
       }
@@ -489,8 +493,8 @@ class KnowledgeDatabase {
     const site = cachedItem?.site || {};
     const article = cachedItem?.article || {};
     const readerArticle = cachedItem?.readerArticle || {};
-    const contentText = cleanText(readerArticle.textContent || "");
     const contentHtml = String(readerArticle.content || "");
+    const contentText = cleanArticleText(readerArticle.textContent || "") || textFromHtml(contentHtml);
     const completedAt = nowIso();
     const hasContent = Boolean(contentText && contentHtml);
     const result = this.db.prepare(`
@@ -528,8 +532,8 @@ class KnowledgeDatabase {
 
   restoreMissingContent(articleId, cachedItem) {
     const readerArticle = cachedItem?.readerArticle || {};
-    const contentText = cleanText(readerArticle.textContent || "");
     const contentHtml = String(readerArticle.content || "");
+    const contentText = cleanArticleText(readerArticle.textContent || "") || textFromHtml(contentHtml);
     if (!contentText || !contentHtml) return false;
     const article = cachedItem?.article || {};
     const timestamp = nowIso();
@@ -1553,8 +1557,21 @@ function describeSnapshot(contentHtml, contentText) {
   };
 }
 
+function cleanArticleText(value) {
+  return String(value || "")
+    .replace(/\r\n?/g, "\n")
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.replace(/[ \t\f\v]+/g, " ").replace(/\n+/g, "\n").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 function textFromHtml(html) {
-  return cleanText(String(html || "").replace(/<[^>]+>/g, " "));
+  const withBreaks = String(html || "")
+    .replace(/<\/(p|div|h[1-6]|blockquote|li|pre|section|article)>/gi, "\n\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ");
+  return cleanArticleText(withBreaks);
 }
 
 function escapeHtml(value) {

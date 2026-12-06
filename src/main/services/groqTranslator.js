@@ -73,8 +73,7 @@ class GroqTranslator {
     }
   }
 
-  assertBudget(text) {
-    const filePath = this.budgetPath();
+  checkBudget(text) {
     const budget = this.readBudget();
     const chars = String(text || "").length;
     if (budget.requests >= MAX_DAILY_REQUESTS || budget.chars + chars > MAX_DAILY_CHARS) {
@@ -82,6 +81,13 @@ class GroqTranslator {
       error.code = "GROQ_BUDGET_EXCEEDED";
       throw error;
     }
+    return budget;
+  }
+
+  commitBudget(text) {
+    const filePath = this.budgetPath();
+    const budget = this.readBudget();
+    const chars = String(text || "").length;
     budget.requests += 1;
     budget.chars += chars;
     if (filePath) {
@@ -89,6 +95,11 @@ class GroqTranslator {
       try { fs.chmodSync(filePath, 0o600); } catch { /* best-effort */ }
     }
     return budget;
+  }
+
+  assertBudget(text) {
+    this.checkBudget(text);
+    return this.commitBudget(text);
   }
 
   async translate({ text, target }) {
@@ -101,7 +112,7 @@ class GroqTranslator {
       throw error;
     }
 
-    this.assertBudget(text);
+    this.checkBudget(text);
 
     const model = await this.settingsStore.getModel();
     const targetLanguage = target === "zh-CN" ? "简体中文" : "英语";
@@ -122,10 +133,12 @@ class GroqTranslator {
           content: String(text || "")
         }
       ],
-      reasoning_effort: "none",
       temperature: 0,
       max_completion_tokens: MAX_COMPLETION_TOKENS
     };
+    if (/^(qwen\/qwen3|openai\/gpt-oss)/i.test(String(model || ""))) {
+      payload.reasoning_effort = "none";
+    }
 
     const response = await this.request(GROQ_ENDPOINT, {
       method: "POST",
@@ -155,6 +168,8 @@ class GroqTranslator {
     }
     const translatedText = String(data.choices?.[0]?.message?.content || "").trim();
     if (!translatedText) throw new Error("Groq returned an empty translation");
+
+    this.commitBudget(text);
 
     return {
       translatedText,

@@ -17,21 +17,48 @@ async function discoverArticleCandidates(site, limit = 12) {
 async function discoverArticleCandidatesResult(site, limit = 12, context = {}) {
   const startedAt = Date.now();
   const strategy = resolveSiteStrategy(site.url);
+  const isGuessedSource = (source) =>
+    Boolean(source?.guessed) ||
+    /^(Default feed|RSS|Default sitemap)$/.test(String(source?.title || ""));
+  const explicitFeeds = (site.articleSources || [])
+    .filter((source) => source.type === "feed" && !isGuessedSource(source))
+    .map((source) => source.url);
   const configuredFeeds = (site.articleSources || []).filter((source) => source.type === "feed").map((source) => source.url);
   const configuredSitemaps = (site.articleSources || []).filter((source) => source.type === "sitemap").map((source) => source.url);
   const strategyFeeds = resolveStrategyEndpoints(site.url, strategy?.feedEndpoints || []);
   const strategySitemaps = resolveStrategyEndpoints(site.url, strategy?.sitemapEndpoints || []);
   const [feedUrls, sitemapUrls] = await Promise.all([
-    configuredFeeds.length || strategyFeeds.length ? [] : discoverFeedUrls(site.url),
-    configuredFeeds.length || strategySitemaps.length ? [] : discoverSitemapUrls(site.url)
+    explicitFeeds.length || strategyFeeds.length ? [] : discoverFeedUrls(site.url),
+    explicitFeeds.length || strategySitemaps.length ? [] : discoverSitemapUrls(site.url)
   ]);
-  const allFeedUrls = [...new Set([...configuredFeeds, ...strategyFeeds, ...feedUrls])];
+  const allFeedUrls = [...new Set([...explicitFeeds, ...strategyFeeds, ...feedUrls, ...configuredFeeds])];
   const allSitemapUrls = [...new Set([...configuredSitemaps, ...strategySitemaps, ...sitemapUrls])];
   const articles = [];
 
   const feedResults = await settleWithConcurrency(allFeedUrls, 4, readFeed);
   for (const result of feedResults) {
-    if (result.status === "fulfilled") articles.push(...result.value);
+    if (result.status === "fulfilled") {
+      articles.push(...result.value.map((item) => ({ ...item, fromFeed: true })));
+    }
+  }
+
+  if (articles.length < 5 && (explicitFeeds.length || strategyFeeds.length)) {
+    const [extraFeeds, extraSitemaps] = await Promise.all([
+      discoverFeedUrls(site.url),
+      discoverSitemapUrls(site.url)
+    ]);
+    const newFeeds = extraFeeds.filter((url) => !allFeedUrls.includes(url));
+    if (newFeeds.length) {
+      const extraFeedResults = await settleWithConcurrency(newFeeds, 4, readFeed);
+      for (const result of extraFeedResults) {
+        if (result.status === "fulfilled") {
+          articles.push(...result.value.map((item) => ({ ...item, fromFeed: true })));
+        }
+      }
+    }
+    for (const url of extraSitemaps) {
+      if (!allSitemapUrls.includes(url)) allSitemapUrls.push(url);
+    }
   }
 
   if (articles.length < 5 && allSitemapUrls.length) {

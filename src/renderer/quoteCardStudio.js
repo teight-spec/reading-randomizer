@@ -886,12 +886,11 @@
     const canvas = studioState.elements.canvas;
     const ctx = canvas?.getContext?.("2d");
     if (!ctx) return;
-    const theme = CARD_THEMES[studioState.model.theme] || CARD_THEMES.paper;
-    ctx.font = `500 32px ${theme.quoteFont}`;
-    const quoteLines = wrapEditorialText(studioState.model.quote || "", 820, (t) => ctx.measureText(t).width);
-    ctx.font = `400 22px ${theme.metaFont}`;
+    ctx.font = '400 24px Georgia, "Songti SC", "STSong", serif';
+    const quoteLines = wrapEditorialText(studioState.model.quote || "", 428, (t) => ctx.measureText(t).width);
+    ctx.font = '400 14px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     const noteLines = studioState.model.note
-      ? wrapEditorialText(studioState.model.note, 780, (t) => ctx.measureText(t).width)
+      ? wrapEditorialText(studioState.model.note, 400, (t) => ctx.measureText(t).width)
       : [];
     const clipped = [];
     if (quoteLines.length > 14) clipped.push("正文超出 14 行");

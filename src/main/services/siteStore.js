@@ -249,7 +249,10 @@ class SiteStore {
       const site = data.sites.find((item) => item.id === siteId);
       if (!site) throw new Error("Site not found");
       if (typeof patch.title === "string") site.title = patch.title.trim() || site.title;
-      if (typeof patch.paused === "boolean") site.paused = patch.paused;
+      if (typeof patch.paused === "boolean") {
+        site.paused = patch.paused;
+        site.pausedEditedByUser = true;
+      }
       if (typeof patch.folderPath === "string") {
         site.folderPath = normalizeUserCategory(patch.folderPath);
         site.categoryEditedByUser = true;
@@ -282,6 +285,7 @@ class SiteStore {
       const site = data.sites.find((item) => item.id === siteId);
       if (!site) throw new Error("Site not found");
       site.articleSources = (site.articleSources || []).filter((source) => source.url !== sourceUrl);
+      site.sourcesEditedByUser = true;
       return site;
     });
   }
@@ -392,9 +396,9 @@ function guessDefaultSources(url) {
     const knownSources = getKnownArticleSources(url);
     if (knownSources.length) return knownSources;
     return [
-      { type: "feed", url: new URL("/feed", url).toString(), title: "Default feed" },
-      { type: "feed", url: new URL("/rss", url).toString(), title: "RSS" },
-      { type: "sitemap", url: new URL("/sitemap.xml", url).toString(), title: "Default sitemap" }
+      { type: "feed", url: new URL("/feed", url).toString(), title: "Default feed", guessed: true },
+      { type: "feed", url: new URL("/rss", url).toString(), title: "RSS", guessed: true },
+      { type: "sitemap", url: new URL("/sitemap.xml", url).toString(), title: "Default sitemap", guessed: true }
     ];
   } catch {
     return [];
@@ -419,8 +423,8 @@ function migrateData(data) {
     }
 
     const existingSources = Array.isArray(next.articleSources) ? next.articleSources : [];
-    const knownSources = getKnownArticleSources(next.url);
-    const fallbackSources = existingSources.length ? [] : guessDefaultSources(next.url);
+    const knownSources = next.sourcesEditedByUser ? [] : getKnownArticleSources(next.url);
+    const fallbackSources = existingSources.length || next.sourcesEditedByUser ? [] : guessDefaultSources(next.url);
     const mergedSources = mergeArticleSources([...knownSources, ...existingSources, ...fallbackSources]);
 
     if (JSON.stringify(mergedSources) !== JSON.stringify(existingSources)) {
@@ -428,7 +432,7 @@ function migrateData(data) {
       changed = true;
     }
 
-    if (isUtilitySource(next.url) && !next.paused) {
+    if (isUtilitySource(next.url) && !next.paused && !next.pausedEditedByUser) {
       next.paused = true;
       changed = true;
     }

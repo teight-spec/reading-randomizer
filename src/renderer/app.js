@@ -308,7 +308,7 @@ const TranslationService = {
           text: snapshot.text,
           direction,
           articleId: getCurrentArticleId(),
-          selectionKey: key
+          selectionKey: compactSelectionKey(key)
         });
         if ((token && !isCurrentTranslateToken(token)) || requestId !== state.translateRequestId) {
           return {
@@ -432,6 +432,9 @@ async function boot() {
       window.ReaderProgressTracker?.flush();
     },
     onClose: () => {
+      const isQueued = Boolean(window.ShelfUI?.isQueuedReading?.());
+      elements.shelfButton?.classList.toggle("active", isQueued);
+      elements.todayButton?.classList.toggle("active", !isQueued);
       window.ReaderProgressTracker?.recordInteraction();
     },
     setStatus: showToast
@@ -950,6 +953,7 @@ async function applyNextReadingView(view, { savedScrollTop } = {}) {
     state.currentArticle = view.nextReading.article;
     state.currentArticleSource = view.nextReading.article.source || "";
     state.readerArticle = view.nextReading.readerArticle;
+    state.currentMarks = [];
     state.bypassUrls = [];
     state.nextReadingFailedUrl = "";
     renderCurrentReading();
@@ -1187,26 +1191,22 @@ async function inspectPaywall(expectedUrl = state.currentArticle?.url) {
     if (state.currentArticle?.url !== expectedUrl) return;
     state.bypassUrls = result.bypassUrls || [];
     state.paywallDetection = result;
+    const extractedLength = String(state.readerArticle?.textContent || "").trim().length;
+    const isShortOrPaywalled = Boolean(result.paywalled && result.outcome === "paywall") && extractedLength < 800;
     window.ReadingLoopView?.setReliableEnd?.({
-      paywalled: Boolean(result.paywalled),
+      paywalled: isShortOrPaywalled,
       infiniteOrUnknownEnd: false
     });
-    if (result.paywalled && result.outcome === "paywall") {
-      renderReaderNotice("");
-      await openConfiguredMirrorOnce();
+    if (isShortOrPaywalled) {
+      renderReaderNotice("检测到正文可能受付费墙限制，可点击右上角「原文」或使用镜像阅读。");
       return;
     }
-    if (result.outcome === "no_paywall") {
+    if (result.outcome === "no_paywall" || extractedLength >= 400) {
       renderReaderNotice("");
       return;
     }
-    const reason = result.reason || result.outcome || "unknown";
-    setStatus(result.outcome === "original_failure"
-      ? `原文未能打开（${reason}），未当作付费墙，也未改开镜像。`
-      : `未能确认是否有付费墙（${reason}），仍显示原文，未改开镜像。`);
-  } catch (error) {
-    if (state.currentArticle?.url !== expectedUrl) return;
-    setStatus(`原文检测失败：${error.message}。未当作付费墙，也未改开镜像。`);
+  } catch {
+    // Non-blocking background probe: do not disturb an already rendered article.
   }
 }
 
@@ -1263,7 +1263,7 @@ function renderReaderArticle(article, resume = null) {
     <h1 class="editorial-title">${escapeHtml(article.title)}</h1>
     <div class="reader-meta">
       ${article.byline ? `<span>${escapeHtml(article.byline)}</span>` : ""}
-      ${article.publishedAt ? `<span>${new Date(article.publishedAt).toLocaleDateString("zh-CN")}</span>` : ""}
+      ${formatPublishedDate(article.publishedAt) ? `<span>${formatPublishedDate(article.publishedAt)}</span>` : ""}
       <span>约 ${readingMinutes} 分钟</span>
     </div>
     <div class="document-prose">${article.content}</div>
@@ -1455,13 +1455,13 @@ async function handleSelectionTranslation() {
 
   if (!state.translationConsent) {
     if (!isCurrentTranslateToken(token)) return;
-    showQuickTranslate(snapshot.text, "远程划词翻译尚未启用。可在“设置 → 隐私、翻译与 AI”中阅读说明并开启。");
+    showQuickTranslate(snapshot.text, "远程划词翻译尚未启用。可在“设置 → 隐私、翻译与 AI”中阅读说明并开启。", { loading: false });
     renderQuickTranslateMeta({ consentRequired: true });
     return;
   }
 
   if (!isCurrentTranslateToken(token)) return;
-  showQuickTranslate(snapshot.text, snapshot.truncated ? "正在翻译前 4500 个字符…" : "正在翻译…");
+  showQuickTranslate(snapshot.text, snapshot.truncated ? "正在翻译前 4500 个字符…" : "正在翻译…", { loading: true });
   renderQuickTranslateMeta(null);
 
   try {
@@ -1607,11 +1607,32 @@ function getCurrentArticleId() {
   return state.currentArticle?.url || state.readerArticle?.url || "no-article";
 }
 
-function showQuickTranslate(sourceText, resultText) {
+function compactSelectionKey(rawKey) {
+  const input = String(rawKey || "");
+  if (input.length <= 128) return input;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b);
+  }
+  return `sel:${input.length}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
+}
+
+function formatPublishedDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("zh-CN");
+}
+
+function showQuickTranslate(sourceText, resultText, { loading } = {}) {
   if (state.quickTranslateClosed) return;
   elements.quickTranslateSource.textContent = sourceText;
   elements.quickTranslateResult.textContent = resultText;
-  elements.quickTranslate.classList.toggle("loading", /翻译|translating/i.test(resultText));
+  const isLoading = typeof loading === "boolean" ? loading : /正在翻译|translating/i.test(resultText);
+  elements.quickTranslate.classList.toggle("loading", isLoading);
   elements.quickTranslate.classList.remove("hidden");
 }
 
@@ -1876,7 +1897,14 @@ function setBusy(isBusy) {
 
 function setStatus(message) {
   elements.status.textContent = message;
-  elements.status.classList.toggle("visible", Boolean(message) && message !== "就绪");
+  const visible = Boolean(message) && message !== "就绪";
+  elements.status.classList.toggle("visible", visible);
+  clearTimeout(state.toastTimer);
+  if (visible && !/[…\.]{1,3}$/.test(String(message).trim())) {
+    state.toastTimer = setTimeout(() => {
+      elements.status.classList.remove("visible");
+    }, 3600);
+  }
 }
 
 function showToast(message) {
@@ -2126,7 +2154,7 @@ async function applyLoopResult(result) {
     setStatus("");
     return;
   }
-  if (result?.mode === "replace") {
+  if (result?.mode === "replace" || result?.mode === "reading") {
     await presentPickedReading(result);
     window.ReadingLoopView?.setSkipLabel?.(true);
     setStatus("");
@@ -2156,9 +2184,13 @@ async function acceptReadingInvite({ manageBusy = true } = {}) {
   if (manageBusy) setBusy(true);
   try {
     const accepted = await window.readerApi.acceptReadingInvite();
+    const pending = state.pendingLoopResult || {};
     const payload = {
-      ...(state.pendingLoopResult || {}),
+      ...pending,
       ...accepted,
+      site: accepted?.site || pending.site || null,
+      article: accepted?.article || pending.article || null,
+      readerArticle: accepted?.readerArticle || pending.readerArticle || null,
       resume: null
     };
     state.pendingLoopResult = null;
@@ -2201,6 +2233,8 @@ async function crossReadingLoop() {
       action: "cross",
       fetchReading: () => window.readerApi.crossReadingLoop(progress || {})
     });
+    refreshIssueNumber().catch?.(() => {});
+    window.ShelfUI?.refresh?.()?.catch?.(() => {});
     window.InsightsUI?.refresh?.()?.catch?.(() => {});
   } finally {
     state.loopCrossing = false;
@@ -2226,7 +2260,7 @@ async function presentPickedReading(result, { resume = null } = {}) {
   state.currentArticle = result.article;
   state.currentArticleSource = result.article.source || "";
   state.readerArticle = result.readerArticle;
-  state.currentMarks = result.marks || state.currentMarks || [];
+  state.currentMarks = Array.isArray(result.marks) ? result.marks : [];
   state.bypassUrls = [];
   renderCurrentReading();
   if (result.readerArticle) {
@@ -2301,12 +2335,15 @@ function captureMarkAnchor(quote) {
 async function resolveReadingBookmark(payload = {}) {
   if (!window.readerApi.resolveReadingBookmark) return;
   if (payload.action === "view" && state.loopResult?.bookmark) {
+    window.ReadingLoopView?.hideBookmark?.();
+    window.ReadingLoopView?.setSkipLabel?.(true);
     window.ReadingMarks?.scrollToMark?.(
       elements.readerArticle,
       elements.readerModeView,
       state.loopResult.bookmark
     );
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await window.readerApi.resolveReadingBookmark({ action: "view" }).catch(() => null);
+    return;
   }
   const result = await window.readerApi.resolveReadingBookmark({ action: payload.action || "dismiss" });
   window.ReadingLoopView?.hideBookmark?.();
@@ -2360,7 +2397,10 @@ function setZenMode(enabled) {
   if (sidebar) sidebar.inert = active;
   if (topbar) {
     topbar.inert = active;
-    if (!active) void topbar.offsetHeight;
+    if (!active) {
+      void window.getComputedStyle(topbar).visibility;
+      void topbar.offsetHeight;
+    }
   }
   if (elements.zenModeButton) {
     elements.zenModeButton.classList.toggle("is-active", active);

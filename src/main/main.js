@@ -339,11 +339,7 @@ function registerIpcHandlers() {
 
   handleIpc("reading:site", async (_event, siteId) => {
     const site = await siteStore.getSite(boundedId(siteId, "Site ID"));
-    const result = await articlePrefetcher.prepareForSite(site);
-    if (result?.site && result?.article?.url) {
-      await articlePrefetcher.recordServed(result.site, result.article);
-    }
-    return result;
+    return readingLoopService.openSite(site);
   });
 
   handleIpc("reading:progress", async (_event, payload) => {
@@ -735,7 +731,13 @@ function registerIpcHandlers() {
 
   handleIpc("reading:loopOpen", async () => readingLoopService.open());
   handleIpc("reading:loopSkip", async () => readingLoopService.skip());
-  handleIpc("reading:loopCross", async (_event, payload) => readingLoopService.cross(validateLoopCrossPayload(payload)));
+  handleIpc("reading:loopCross", async (_event, payload) => {
+    const result = await readingLoopService.cross(validateLoopCrossPayload(payload));
+    if (result?.snapshot?.analysisQueued) {
+      knowledgeAnalysisQueue?.wake?.();
+    }
+    return result;
+  });
   handleIpc("reading:loopAccept", async () => readingLoopService.accept());
   handleIpc("reading:loopState", async () => readingLoopService.getState());
   handleIpc("reading:loopSaveMark", async (_event, payload) => readingLoopService.saveMark(validateReadingMarkPayload(payload)));
@@ -785,7 +787,7 @@ function secureMainWindow(win) {
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event, url) => {
-    if (url === rendererUrl) return;
+    if (stripUrlHash(url) === rendererUrl) return;
     event.preventDefault();
     openExternalSafely(url);
   });
@@ -802,7 +804,8 @@ function installVerificationGuards(win) {
     verificationPermissionGuardInstalled = true;
     session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
       if (!verificationWebContentsIds.has(webContents?.id)) {
-        callback(false);
+        const isMain = mainWindow && !mainWindow.isDestroyed() && webContents?.id === mainWindow.webContents.id;
+        callback(Boolean(isMain && (permission === "clipboard-sanitized-write" || permission === "clipboard-read")));
         return;
       }
       callback(!DENIED_VERIFICATION_PERMISSIONS.has(permission));
@@ -861,10 +864,20 @@ function openExternalSafely(url) {
   }
 }
 
+function stripUrlHash(value) {
+  try {
+    const parsed = new URL(String(value || ""));
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return String(value || "");
+  }
+}
+
 function assertTrustedIpcSender(event) {
   if (!mainWindow || mainWindow.isDestroyed()) throw new Error("Main window is unavailable");
   if (event?.sender?.id !== mainWindow.webContents.id) throw new Error("Untrusted IPC sender");
-  const senderUrl = event.senderFrame?.url || event.sender?.getURL?.() || "";
+  const senderUrl = stripUrlHash(event.senderFrame?.url || event.sender?.getURL?.() || "");
   const rendererUrl = pathToFileURL(path.join(__dirname, "../renderer/index.html")).toString();
   if (senderUrl !== rendererUrl) throw new Error("Untrusted IPC origin");
 }

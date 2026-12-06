@@ -126,15 +126,7 @@
         }
       }
       this.renderProgress();
-      const targets = this.session.targets;
-      const completionCandidate =
-        Math.max(this.session.activeMs, this.session.reportedActiveMs) >= targets.activeMs &&
-        Math.max(this.session.maxScrollDepth, this.session.reportedScrollDepth) >= targets.scrollDepth &&
-        Math.max(this.session.bottomDwellMs, this.session.reportedBottomDwellMs) >= targets.bottomDwellMs;
-      if (
-        (completionCandidate && !this.session.completed) ||
-        now - this.session.lastSavedAt >= SAVE_INTERVAL_MS
-      ) this.flush();
+      if (now - this.session.lastSavedAt >= SAVE_INTERVAL_MS) this.flush();
     }
 
     recordInteraction() {
