@@ -8,11 +8,12 @@
 }
 .editorial-paper .editorial-title {
   margin: 0 0 .45em;
-  max-inline-size: 25ch;
+  max-width: 100%;
+  max-inline-size: 100%;
   color: var(--text-strong);
   font: 580 clamp(32px, calc(var(--reader-font-size) * 2.13), 59px) / 1.23 var(--editorial-title-font);
   letter-spacing: -.018em;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   text-wrap: pretty;
 }
 .editorial-paper .article-eyebrow,
