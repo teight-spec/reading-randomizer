@@ -173,10 +173,6 @@ function recordSkip(state, now = Date.now()) {
     skipCount: Number(next.session?.skipCount || 0) + 1,
     ended: false
   };
-  if (next.session.skipCount >= 2) {
-    next.session.ended = true;
-    return { state: next, decision: "end", skippedUrl };
-  }
   return { state: next, decision: "replace", skippedUrl };
 }
 

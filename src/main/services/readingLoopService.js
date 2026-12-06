@@ -100,34 +100,36 @@ class ReadingLoopService {
     const current = await this.store.load();
     const preview = recordSkip(current, Date.now());
     if (preview.decision === "noop") {
+      if (current.session?.ended && !isUnfinished(current)) {
+        const exclude = excludedUrls(current, Date.now());
+        const picked = await this.pickNext(exclude);
+        if (!isReadablePickup(picked)) {
+          await this.log("skip_replace_failed", {
+            skippedUrl: null,
+            readerError: picked?.readerError || null
+          });
+          return this.wrap("skipFailed", await this.withConfiguredSources(picked), current, { keptCurrent: false });
+        }
+        let assigned;
+        await this.store.mutate((latest) => {
+          const reopened = startOpen(latest, Date.now()).state;
+          assigned = assignCurrent(reopened, this.metaFromPayload(picked), {
+            via: "replace",
+            enteredBody: true
+          });
+          return { state: assigned };
+        });
+        await this.markCurrentOpened(picked);
+        await this.log("skip_replace", { articleUrl: picked.article.url, recoveredFromEnded: true });
+        return this.wrap("replace", await this.withConfiguredSources(picked), assigned);
+      }
       await this.log("skip_noop", {
         ended: Boolean(current.session?.ended),
         reason: preview.reason || null
       });
-      if (current.session?.ended && !isUnfinished(current)) {
-        return this.wrap("end", await this.withConfiguredSources({}), current);
-      }
       return this.wrap("noop", await this.withConfiguredSources({
         readerError: "No unfinished article to skip"
       }), current);
-    }
-
-    if (preview.decision === "end") {
-      let endedState = preview.state;
-      await this.store.mutate((latest) => {
-        const result = recordSkip(latest, Date.now());
-        endedState = result.state;
-        return { state: endedState };
-      });
-      if (preview.skippedUrl) {
-        await this.historyStore?.unmarkOpened?.(preview.skippedUrl);
-      }
-      await this.log("skip", {
-        skippedUrl: preview.skippedUrl,
-        decision: preview.decision,
-        skipCount: endedState.session?.skipCount
-      });
-      return { mode: "end", loop: endedState };
     }
 
     const exclude = excludedUrls(current, Date.now());

@@ -80,7 +80,7 @@ module.exports = function registerReadingLoopTests({ test, fs, path, assert, os 
     assert.equal(isUnfinished(opened.state), false);
   });
 
-  test("the same open allows one skip replacement, and a second skip ends the open", () => {
+  test("the same open allows repeated skip replacements without ending the session", () => {
     const now = Date.parse("2026-11-27T06:00:00+08:00");
     let state = startOpen(createState(), now).state;
     state = assignCurrent(state, articleA, { via: "invite", now, enteredBody: true });
@@ -91,9 +91,9 @@ module.exports = function registerReadingLoopTests({ test, fs, path, assert, os 
     assert.equal(isUnfinished(first.state), false);
     state = assignCurrent(first.state, articleB, { via: "replace", now, enteredBody: true });
     const second = recordSkip(state, now + 1000);
-    assert.equal(second.decision, "end");
+    assert.equal(second.decision, "replace");
     assert.equal(second.state.session.skipCount, 2);
-    assert.equal(second.state.session.ended, true);
+    assert.equal(second.state.session.ended, false);
     assert.equal(isUnfinished(second.state), false);
     assert.deepEqual(
       excludedUrls(second.state, now).sort(),
@@ -236,7 +236,7 @@ module.exports = function registerReadingLoopTests({ test, fs, path, assert, os 
     assert.equal(isUnfinished(loaded), true);
   });
 
-  test("reading loop service: resume, one replace, second skip ends, later open invites excluding skips", async () => {
+  test("reading loop service: resume, repeated skips replace without ending, skipped URLs stay on cooldown", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "reading-loop-service-"));
     const queue = [payloadFor(articleA), payloadFor(articleB), payloadFor(articleC)];
     const opened = [];
@@ -300,12 +300,14 @@ module.exports = function registerReadingLoopTests({ test, fs, path, assert, os 
     assert.equal(replaced.article.url, articleB.articleUrl);
     assert.equal(opened.includes(`unmark:${articleA.articleUrl}`), true);
 
-    const ended = await service.skip();
-    assert.equal(ended.mode, "end");
-    assert.equal(ended.loop.session.ended, true);
+    const replacedSecond = await service.skip();
+    assert.equal(replacedSecond.mode, "replace");
+    assert.equal(replacedSecond.article.url, articleC.articleUrl);
+    assert.equal(replacedSecond.loop.session.ended, false);
+    assert.equal(opened.includes(`unmark:${articleB.articleUrl}`), true);
 
     const later = await service.open();
-    assert.equal(later.mode, "invite");
+    assert.equal(later.mode, "resume");
     assert.equal(later.article.url, articleC.articleUrl);
     const excludeAfter = (await service.getState()).skipped.map((item) => item.articleUrl);
     assert.equal(excludeAfter.includes(articleA.articleUrl), true);

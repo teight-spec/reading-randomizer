@@ -301,10 +301,8 @@ module.exports = function registerReliabilityFixTests({ test, fs, path, assert, 
     await service.accept();
     const skipped = await service.skip();
     assert.notEqual(skipped.mode, "noop");
-    assert.ok(skipped.mode === "end" || skipped.mode === "replace" || skipped.mode === "skipFailed");
-    if (skipped.mode === "end") {
-      assert.equal(skipped.loop.skipped.some((item) => item.articleUrl === articleB.articleUrl), true);
-    }
+    assert.notEqual(skipped.mode, "end");
+    assert.ok(skipped.mode === "replace" || skipped.mode === "skipFailed");
   });
 
   test("a stale ended session with an unfinished article does not no-op skip, and a true no-op is visible", () => {

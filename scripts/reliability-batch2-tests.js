@@ -155,14 +155,15 @@ module.exports = function registerReliabilityBatch2Tests({ test, fs, path, asser
     assert.equal(replaced.mode, "replace");
     assert.equal(replaced.article.url, articleB.articleUrl);
 
-    const ended = await service.skip();
-    assert.equal(ended.mode, "end");
+    const replacedSecond = await service.skip();
+    assert.equal(replacedSecond.mode, "replace");
+    assert.equal(replacedSecond.article.url, articleC.articleUrl);
     const seat = database.getLatestReadingSeat();
     assert.equal(seat.articleUrl, articleA.articleUrl);
     assert.equal(seat.completedAt, null);
 
     const later = await service.open();
-    assert.equal(later.mode, "invite");
+    assert.equal(later.mode, "resume");
     assert.equal(later.article.url, articleC.articleUrl);
     assert.notEqual(later.article.url, articleA.articleUrl);
     assert.equal(isOnSkipCooldown(later.loop, articleA.articleUrl), true);
