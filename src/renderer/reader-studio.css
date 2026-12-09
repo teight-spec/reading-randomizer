@@ -16,6 +16,9 @@
   --line-strong: #c4b296;
   --accent: #8c2f24;
   --accent-soft: #ead9cd;
+  /* 暖羊皮沿用素纸的暖色投影取值，此处显式声明避免依赖 refined.css 的继承 */
+  --elev-sm: 0 10px 28px rgba(58, 42, 32, 0.06);
+  --shadow: 0 26px 70px rgba(45, 32, 24, 0.14);
 }
 
 :root[data-theme="sepia"] .source-sidebar {
@@ -57,7 +60,7 @@
   --line-strong: #474f5e;
   --accent: #cf6a65;
   --accent-soft: rgba(207, 106, 101, 0.16);
-  --shadow-sm: 0 10px 28px rgba(0, 0, 0, 0.28);
+  --elev-sm: 0 10px 28px rgba(0, 0, 0, 0.28);
   --shadow: 0 26px 70px rgba(0, 0, 0, 0.48);
 }
 
@@ -110,7 +113,7 @@
   --line-strong: #3a3a42;
   --accent: #d46560;
   --accent-soft: rgba(212, 101, 96, 0.16);
-  --shadow-sm: 0 10px 28px rgba(0, 0, 0, 0.36);
+  --elev-sm: 0 10px 28px rgba(0, 0, 0, 0.36);
   --shadow: 0 26px 70px rgba(0, 0, 0, 0.62);
 }
 
@@ -263,7 +266,7 @@ body.is-zen-mode .status {
   color: var(--text-strong);
   border-color: var(--accent);
   background: var(--surface-strong);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--elev-sm);
 }
 
 .zen-exit-pill.hidden {
@@ -374,7 +377,7 @@ body.is-zen-mode .status {
   border-radius: 999px;
   color: var(--text);
   background: var(--surface-glass);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--elev-sm);
   backdrop-filter: blur(16px);
 }
 
@@ -497,7 +500,7 @@ body.is-zen-mode .voice-player-bar {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface-strong);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--elev-sm);
 }
 
 .recall-card-top {

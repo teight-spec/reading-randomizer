@@ -1,8 +1,10 @@
+/* 应用自有色板与版式变量。
+   与设计系统重名的令牌（--bg / --surface / --accent / --accent-soft）已移至
+   design-system/brand.css 桥接层，用 :root[data-theme] 显式声明（特异度 0,2,0），
+   不再依赖本文件的加载顺序去覆盖 tokens.css。 */
 :root {
   color-scheme: light;
-  --bg: #f2eee7;
   --bg-tint: #f7f3ed;
-  --surface: #f8f5ef;
   --surface-strong: #fffdf9;
   --surface-soft: #f1ece4;
   --surface-glass: rgba(255, 253, 250, 0.96);
@@ -12,13 +14,11 @@
   --muted-soft: #aaa199;
   --line: #ded8cf;
   --line-strong: #cfc6bc;
-  --accent: #8f2022;
   --accent-warm: #8f2022;
   --accent-coral: #a23737;
   --accent-teal: #8f2022;
-  --accent-soft: #f5e9e7;
   --accent-warm-soft: #f6ece9;
-  --shadow-sm: 0 10px 28px rgba(58, 42, 32, 0.06);
+  --elev-sm: 0 10px 28px rgba(58, 42, 32, 0.06);
   --shadow: 0 26px 70px rgba(45, 32, 24, 0.14);
   --reader-font-size: 20px;
   --reader-width: 720px;

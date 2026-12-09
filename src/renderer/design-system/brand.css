@@ -11,6 +11,13 @@
 
 :root:not([data-theme]),
 :root[data-theme] {
+  /* 与设计系统重名的色板令牌：在此显式接管，不再依赖 refined.css 的加载顺序。
+     主题块（sepia / dusk / ink）同为 0,2,0 且加载在后，仍可正常覆盖。 */
+  --bg: #f2eee7;
+  --surface: #f8f5ef;
+  --accent: #8f2022;
+  --accent-soft: #f5e9e7;
+
   /* 文字四级 → 应用既有层级 */
   --label: var(--text-strong);
   --label-2: var(--muted);

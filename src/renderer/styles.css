@@ -36,7 +36,7 @@
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--elev-sm);
 }
 
 a:focus-visible,
@@ -773,7 +773,7 @@ pre {
   border: 1px solid var(--line);
   border-radius: 16px;
   background: color-mix(in srgb, var(--surface-strong) 88%, transparent);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--elev-sm);
 }
 
 .knowledge-list {
