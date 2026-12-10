@@ -39,6 +39,8 @@ const state = {
   },
   selectionTimer: null,
   lastSelectionInput: null,
+  lastSelectionRange: null,
+  isPointerSelecting: false,
   translateGeneration: 0,
   activeTranslateToken: null,
   quickTranslateClosed: true,
@@ -195,6 +197,11 @@ const SelectionService = {
 
     const normalized = selection.toString().replace(/\s+/g, " ").trim();
     if (!normalized) return null;
+    try {
+      state.lastSelectionRange = range.cloneRange();
+    } catch {
+      state.lastSelectionRange = null;
+    }
     const truncated = normalized.length > 4500;
     const text = truncated ? normalized.slice(0, 4500) : normalized;
     return {
@@ -217,6 +224,7 @@ const SelectionService = {
   },
 
   reset() {
+    state.lastSelectionRange = null;
     state.lastSelection = {
       text: "",
       articleId: getCurrentArticleId(),
@@ -591,9 +599,31 @@ function bindEvents() {
     if (event.target.closest("button")) return;
     armResumeTimer();
   });
-  document.addEventListener("pointerdown", recordQuickTranslateInput, true);
-  document.addEventListener("pointerup", (event) => {
+  document.addEventListener("pointerdown", (event) => {
     recordQuickTranslateInput(event);
+    if (!isInsideQuickTranslate(event.target) && elements.readerArticle?.contains(event.target)) {
+      state.isPointerSelecting = true;
+    }
+  }, true);
+  document.addEventListener("pointercancel", () => {
+    state.isPointerSelecting = false;
+  }, true);
+  document.addEventListener("pointerup", (event) => {
+    const wasPointerSelecting = state.isPointerSelecting;
+    state.isPointerSelecting = false;
+    recordQuickTranslateInput(event);
+    if (
+      wasPointerSelecting &&
+      !event.altKey &&
+      !isInsideQuickTranslate(event.target) &&
+      elements.readerArticle
+    ) {
+      window.SelectionSnap?.applyExpandedSelection?.(
+        window.getSelection(),
+        elements.readerArticle,
+        "word"
+      );
+    }
     handleReaderSelectionEvent(event);
   }, true);
   document.addEventListener("keyup", (event) => {
@@ -837,6 +867,7 @@ function handleReaderSelectionEvent(event) {
 }
 
 function handleSelectionChange() {
+  if (state.isPointerSelecting) return;
   if (SelectionService.capture()) {
     maybeScheduleCapturedSelection();
     return;
@@ -1576,6 +1607,36 @@ async function handleQuickTranslateAction(button) {
     if (elements.translationConsentInput) elements.translationConsentInput.checked = state.translationConsent;
     state.lastSelectionKey = "";
     showToast("远程划词翻译已启用。");
+    await handleSelectionTranslation();
+    return;
+  }
+  if (action === "expand-sentence" || action === "expand-paragraph") {
+    const mode = action === "expand-paragraph" ? "paragraph" : "sentence";
+    const selection = window.getSelection();
+    const beforeText = (SelectionService.getSnapshot()?.text || "").trim();
+    const expanded = window.SelectionSnap?.applyExpandedSelection?.(
+      selection,
+      elements.readerArticle,
+      mode,
+      state.lastSelectionRange
+    );
+    if (!expanded) {
+      showToast("请先在正文中选择一段文字。");
+      return;
+    }
+    try {
+      state.lastSelectionRange = expanded.cloneRange();
+    } catch {
+      state.lastSelectionRange = null;
+    }
+    const snapshot = SelectionService.capture();
+    if (!snapshot) return;
+    if (snapshot.text === beforeText) {
+      showToast(mode === "paragraph" ? "已经是完整段落了。" : "已经是完整句子了。");
+      return;
+    }
+    clearTimeout(state.selectionTimer);
+    state.lastSelectionKey = "";
     await handleSelectionTranslation();
     return;
   }

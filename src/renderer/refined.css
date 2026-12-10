@@ -1213,6 +1213,39 @@ select {
   font-size: 10px;
 }
 
+.quick-section-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 18px 20px 8px;
+}
+
+.quick-section-row .quick-section-label {
+  padding: 0;
+}
+
+.quick-expand-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.quick-expand-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-color: var(--line);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 540;
+}
+
+.quick-expand-btn:hover {
+  color: var(--text-strong);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
 .quick-section-label {
   padding: 20px 20px 8px;
   color: var(--muted);

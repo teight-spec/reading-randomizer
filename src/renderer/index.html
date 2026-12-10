@@ -355,7 +355,13 @@
               <button id="closeQuickTranslateButton" class="ghost" type="button">关闭</button>
             </div>
           </div>
-          <div class="quick-section-label">选中文本</div>
+          <div class="quick-section-row">
+            <div class="quick-section-label">选中文本</div>
+            <div class="quick-expand-actions" role="group" aria-label="扩展选区">
+              <button type="button" class="ghost quick-expand-btn" data-quick-translate-action="expand-sentence" title="将选区扩展为整句并翻译">扩选整句</button>
+              <button type="button" class="ghost quick-expand-btn" data-quick-translate-action="expand-paragraph" title="将选区扩展为整段并翻译">扩选整段</button>
+            </div>
+          </div>
           <div id="quickTranslateSource" class="quick-source"></div>
           <div class="quick-section-label">翻译结果</div>
           <div id="quickTranslateResult" class="quick-result">正在翻译…</div>
@@ -684,6 +690,7 @@
   <script src="../main/services/readingLoopState.js"></script>
   <script src="../main/services/readingMarks.js"></script>
   <script src="./runtimeReporter.js"></script>
+  <script src="./selectionSnap.js"></script>
   <script src="./readingTracker.js"></script>
   <script src="./knowledgeCopy.js"></script>
   <script src="./localRereader.js"></script>

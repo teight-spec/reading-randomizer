@@ -114,6 +114,7 @@ const required = [
   "src/renderer/readingTracker.js",
   "src/renderer/refined.css",
   "src/renderer/runtimeReporter.js",
+  "src/renderer/selectionSnap.js",
   "src/renderer/shelfUi.js",
   "src/renderer/starterEssay.js",
   "src/renderer/styles.css",

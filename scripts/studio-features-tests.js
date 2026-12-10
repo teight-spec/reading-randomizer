@@ -400,6 +400,93 @@ module.exports = function registerStudioFeatureTests({ test, fs, path, assert, o
     assert.match(rhythm.summary, /夜间/);
   });
 
+  test("selectionSnap snaps partial English words cleanly while preserving CJK and supports sentence/paragraph expansion", () => {
+    const { JSDOM } = require("jsdom");
+    const snap = require("../src/renderer/selectionSnap");
+
+    // Partial English words
+    const s1 = "On American Amnesia in 2026";
+    const b1 = snap.findEnglishWordBounds(s1, s1.indexOf("erican"), s1.indexOf("Amne") + 4);
+    assert.equal(s1.slice(b1.start, b1.end), "American Amnesia");
+
+    // Contractions and hyphenated compounds
+    const s2 = "They don't build state-of-the-art tools.";
+    const b2 = snap.findEnglishWordBounds(s2, s2.indexOf("n't"), s2.indexOf("n't") + 3);
+    assert.equal(s2.slice(b2.start, b2.end), "don't");
+    const b3 = snap.findEnglishWordBounds(s2, s2.indexOf("of-th"), s2.indexOf("of-th") + 5);
+    assert.equal(s2.slice(b3.start, b3.end), "state-of-the-art");
+
+    // Does not swallow surrounding quotes or alter CJK
+    const s3 = "She said ‘hello’ and 阅读体验很好";
+    const b4 = snap.findEnglishWordBounds(s3, s3.indexOf("ell"), s3.indexOf("ell") + 3);
+    assert.equal(s3.slice(b4.start, b4.end), "hello");
+    const b5 = snap.findEnglishWordBounds(s3, s3.indexOf("阅读"), s3.indexOf("阅读") + 2);
+    assert.equal(s3.slice(b5.start, b5.end), "阅读");
+    assert.equal(b5.changed, false);
+
+    // Mixed Chinese + partial English expands only the English boundary
+    const s4 = "在 Silicon Valley 读长文";
+    const b6 = snap.findEnglishWordBounds(s4, s4.indexOf("在"), s4.indexOf("Sili") + 4);
+    assert.equal(s4.slice(b6.start, b6.end), "在 Silicon");
+
+    // Sentence boundaries ignore abbreviations and decimals
+    const s5 = "Dr. Smith visited the U.S. with 3.14 kg of books. He wrote a long essay! Then he rested.";
+    const sb1 = snap.findSentenceBounds(s5, s5.indexOf("visited"), s5.indexOf("visited") + 7);
+    assert.equal(s5.slice(sb1.start, sb1.end), "Dr. Smith visited the U.S. with 3.14 kg of books.");
+    const sb2 = snap.findSentenceBounds(s5, s5.indexOf("wrote"), s5.indexOf("wrote") + 5);
+    assert.equal(s5.slice(sb2.start, sb2.end), "He wrote a long essay!");
+
+    // Chinese sentence boundaries with closing quotation marks
+    const s6 = "第一句在这里。第二句包含“引文！”第三句开始。";
+    const sb3 = snap.findSentenceBounds(s6, s6.indexOf("包含"), s6.indexOf("包含") + 2);
+    assert.equal(s6.slice(sb3.start, sb3.end), "第二句包含“引文！”");
+
+    // DOM Range word snap, sentence expansion, and paragraph expansion across inline tags
+    const dom = new JSDOM(`
+      <div id="readerArticle">
+        <p id="p1">First <em>Ameri</em>can sentence here. Second <strong>clear</strong> sentence.</p>
+        <p id="p2">Another separate paragraph.</p>
+      </div>
+    `);
+    try {
+      const { document, window: win } = dom.window;
+      const root = document.getElementById("readerArticle");
+      const emText = root.querySelector("em").firstChild;
+      const afterEmText = root.querySelector("em").nextSibling;
+      const sel = win.getSelection();
+
+      // Drag from "eri" inside <em> to "ca" outside <em> -> snaps to "American"
+      const r = document.createRange();
+      r.setStart(emText, 2);
+      r.setEnd(afterEmText, 2);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      const snapped = snap.applyExpandedSelection(sel, root, "word");
+      assert.ok(snapped);
+      assert.equal(sel.toString(), "American");
+
+      // Expand to enclosing sentence
+      const sent = snap.applyExpandedSelection(sel, root, "sentence");
+      assert.ok(sent);
+      assert.equal(sel.toString(), "First American sentence here.");
+
+      // Expand to enclosing paragraph (must not spill into p2)
+      const para = snap.applyExpandedSelection(sel, root, "paragraph");
+      assert.ok(para);
+      assert.equal(sel.toString(), "First American sentence here. Second clear sentence.");
+
+      // Collapsed caret does not snap on word mode
+      const caret = document.createRange();
+      caret.setStart(emText, 2);
+      caret.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(caret);
+      assert.equal(snap.applyExpandedSelection(sel, root, "word"), null);
+    } finally {
+      dom.window.close();
+    }
+  });
+
   test("studio HTML and CSS preserve strict CSP, zero external URLs, silent review nav, and all entry points", async () => {
     const html = await fs.readFile(path.join(__dirname, "../src/renderer/index.html"), "utf8");
     const css = await fs.readFile(path.join(__dirname, "../src/renderer/reader-studio.css"), "utf8");
@@ -431,6 +518,8 @@ module.exports = function registerStudioFeatureTests({ test, fs, path, assert, o
     }
     assert.equal(html.includes('id="insightsBadge"'), false, "review nav must stay silent without a reminder badge");
     assert.equal(html.includes('id="sidebarStreakPill"'), false, "sidebar must stay silent without a streak nudge pill");
+    assert.equal(html.includes('data-quick-translate-action="expand-sentence"'), true, "missing expand-sentence button");
+    assert.equal(html.includes('data-quick-translate-action="expand-paragraph"'), true, "missing expand-paragraph button");
     assert.equal(html.includes('class="skip-link"'), true, "missing skip link in index.html");
   });
 
