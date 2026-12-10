@@ -288,6 +288,56 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
     }
   });
 
+  test("a subscription already listed on another source is not added as its own source", async () => {
+    const endpoint = await listen((req, res) => {
+      if (new URL(req.url, "http://127.0.0.1").pathname === "/rss.xml") {
+        const items = ["alpha-story", "beta-story", "gamma-story", "delta-story", "epsilon-story"]
+          .map((slug) => storyItem(endpoint.origin, slug))
+          .join("");
+        res.writeHead(200, { "Content-Type": "application/rss+xml" });
+        res.end(`<?xml version="1.0"?><rss version="2.0"><channel>${items}</channel></rss>`);
+        return;
+      }
+      res.writeHead(404);
+      res.end("missing");
+    });
+    try {
+      await withTempDir("feed-cross-source-", async (dir) => {
+        const store = new SiteStore(dir);
+        const homepage = "https://paper.example/magazine";
+        const feedUrl = `${endpoint.origin}/rss.xml`;
+        const created = await store.addSite({ title: "纸刊", url: homepage, feedUrl });
+        assert.equal(created.url, homepage);
+        assert.equal(created.articleSources.filter((source) => source.url === feedUrl).length, 1);
+
+        const duplicate = await store.addSite({ title: "重复", url: "", feedUrl: `${feedUrl}#again` });
+        assert.equal(duplicate.subscriptionOutcome, "already");
+        assert.equal(duplicate.id, created.id);
+        assert.equal(duplicate.url, homepage);
+
+        const other = await store.addSite({ title: "另一站", url: "https://other.example/" });
+        const copied = await store.addSite({
+          url: "https://other.example/",
+          feedUrl: feedUrl
+        });
+        assert.equal(copied.subscriptionOutcome, "already");
+        assert.equal(copied.id, created.id);
+
+        const saved = JSON.parse(await fs.readFile(path.join(dir, "sites.json"), "utf8"));
+        assert.equal(saved.sites.length, 2);
+        assert.equal(saved.sites.some((site) => site.url === feedUrl), false);
+        const paper = saved.sites.find((site) => site.url === homepage);
+        const elsewhere = saved.sites.find((site) => site.id === other.id);
+        assert.equal(paper.articleSources.filter((source) => source.url === feedUrl).length, 1);
+        assert.equal(elsewhere.articleSources.some((source) => source.url === feedUrl), false);
+        assert.equal(paper.title, "纸刊");
+        assert.equal(JSON.stringify(saved).includes("subscriptionOutcome"), false);
+      });
+    } finally {
+      await endpoint.close();
+    }
+  });
+
   test("a bad subscription is not attached to an existing same-address source", async () => {
     const endpoint = await listen((_req, res) => {
       res.writeHead(200, { "Content-Type": "text/html" });
@@ -407,8 +457,9 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
     assert.equal(statuses.at(-1) === ADDED, false);
 
     feedInput.value = "https://paper.example/already-there.xml";
-    urlInput.value = "https://paper.example/";
+    urlInput.value = "";
     await window.LibrarySourcesUI.addSite({ preventDefault() {} });
+    assert.equal(calls.at(-1).url, "");
     assert.equal(statuses.at(-1), ALREADY);
     dom.window.close();
   });

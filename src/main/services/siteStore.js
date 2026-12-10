@@ -230,10 +230,9 @@ class SiteStore {
     if (rawFeed && !feed) throw new Error("Invalid URL");
     if (!homepage && !feed) throw new Error("Invalid URL");
     const normalized = homepage || feed;
-    const known = (await readStoredSites(this.filePath)).find((site) => normalizeUrl(site.url) === normalized);
-    if (feed && known && siteHasSubscription(known, feed)) {
-      return presentSite(known, "already");
-    }
+    const stored = await readStoredSites(this.filePath);
+    const holder = feed ? findSubscriptionHolder(stored, feed) : null;
+    if (holder) return presentSite(holder, "already");
     if (feed) {
       const articles = await usableSubscriptionArticles(feed, normalized);
       if (!articles.length) {
@@ -241,16 +240,18 @@ class SiteStore {
       }
     }
     return this.mutate((data) => {
+      const currentHolder = feed ? findSubscriptionHolder(data.sites, feed) : null;
+      if (currentHolder) return presentSite(currentHolder, "already");
       const existing = data.sites.find((site) => normalizeUrl(site.url) === normalized);
       if (existing) {
-        if (feed && !siteHasSubscription(existing, feed)) {
+        if (feed) {
           existing.articleSources = [
             ...(existing.articleSources || []),
             { type: "feed", url: feed, title: "订阅" }
           ];
           return presentSite(existing, "attached");
         }
-        return presentSite(existing, feed ? "already" : "website");
+        return presentSite(existing, "website");
       }
       const hasCustomFolder = Boolean(String(folderPath || "").trim());
       const site = {
@@ -376,6 +377,10 @@ async function readStoredSites(filePath) {
 
 function siteHasSubscription(site, feedUrl) {
   return (site.articleSources || []).some((source) => normalizeUrl(source.url) === feedUrl);
+}
+
+function findSubscriptionHolder(sites, feedUrl) {
+  return sites.find((site) => siteHasSubscription(site, feedUrl)) || null;
 }
 
 function presentSite(site, subscriptionOutcome) {
