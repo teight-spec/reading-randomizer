@@ -338,7 +338,69 @@ module.exports = function registerStudioFeatureTests({ test, fs, path, assert, o
     } finally { w.close(); }
   });
 
-  test("studio HTML and CSS preserve strict CSP, zero external URLs, and all entry points", async () => {
+  test("readingInsights cleans noisy publisher titles and summarizes reading footprints by period", () => {
+    const {
+      cleanPublisherName,
+      buildReadingFootprints,
+      buildPeriodSummary,
+      computeReadingRhythm
+    } = require("../src/main/services/readingInsights");
+
+    assert.equal(cleanPublisherName("Vogue: Fashion, Beauty, Celebrity, Fashion Shows | Vogue", "vogue.com"), "Vogue");
+    assert.equal(cleanPublisherName("World Edition - The Atlantic", "theatlantic.com"), "The Atlantic");
+    assert.equal(cleanPublisherName("Aeon | a world of ideas", "aeon.co"), "Aeon");
+    assert.equal(cleanPublisherName("Home | The New York Review of Books", "nybooks.com"), "The New York Review of Books");
+    assert.equal(cleanPublisherName("Mode, Beauté, Recettes, Société, Horoscope, Célébrités", "madame.lefigaro.fr"), "madame.lefigaro.fr");
+
+    const now = Date.parse("2026-12-10T10:00:00Z");
+    const footprints = buildReadingFootprints({
+      articles: [],
+      sessions: [
+        {
+          articleUrl: "https://aeon.co/essays/a",
+          articleTitle: "Essay A",
+          siteTitle: "Aeon | a world of ideas",
+          siteDomain: "aeon.co",
+          activeMs: 180_000,
+          progressPercent: 60,
+          lastSeenAt: new Date(now - 2 * 86_400_000).toISOString()
+        },
+        {
+          articleUrl: "https://www.vogue.com/article/b",
+          articleTitle: "Feature B",
+          siteTitle: "Vogue: Fashion, Beauty, Celebrity | Vogue",
+          siteDomain: "vogue.com",
+          activeMs: 120_000,
+          progressPercent: 40,
+          lastSeenAt: new Date(now - 20 * 86_400_000).toISOString()
+        }
+      ],
+      shelf: [],
+      sites: [
+        { id: "s1", domain: "aeon.co", title: "Aeon", folderPath: "时事与评论" },
+        { id: "s2", domain: "vogue.com", title: "Vogue", folderPath: "时尚板块" }
+      ]
+    });
+
+    assert.equal(footprints.length, 2);
+    assert.equal(footprints[0].siteName, "Aeon");
+    assert.equal(footprints[0].folderName, "时事与评论");
+    assert.equal(footprints[1].siteName, "Vogue");
+
+    const p7 = buildPeriodSummary(footprints, { marksList: [], now, windowDays: 7 });
+    const p30 = buildPeriodSummary(footprints, { marksList: [], now, windowDays: 30 });
+    assert.equal(p7.articlesRead, 1);
+    assert.equal(p7.activeReadingMinutes, 3);
+    assert.equal(p30.articlesRead, 2);
+    assert.equal(p30.activeReadingMinutes, 5);
+    assert.equal(p30.folderDistribution.length, 2);
+
+    const rhythm = computeReadingRhythm([23, 23, 0, 14], 8);
+    assert.equal(rhythm.dominantWindow, "夜间");
+    assert.match(rhythm.summary, /夜间/);
+  });
+
+  test("studio HTML and CSS preserve strict CSP, zero external URLs, silent review nav, and all entry points", async () => {
     const html = await fs.readFile(path.join(__dirname, "../src/renderer/index.html"), "utf8");
     const css = await fs.readFile(path.join(__dirname, "../src/renderer/reader-studio.css"), "utf8");
 
@@ -354,9 +416,8 @@ module.exports = function registerStudioFeatureTests({ test, fs, path, assert, o
       "zenModeButton",
       "zenExitButton",
       "insightsButton",
-      "insightsBadge",
-      "sidebarStreakPill",
       "insightsView",
+      "insightsFootprintsSlot",
       "generateDnaCardButton",
       "quoteCardModal",
       "quoteCardCanvas",
@@ -368,6 +429,8 @@ module.exports = function registerStudioFeatureTests({ test, fs, path, assert, o
     for (const id of requiredIds) {
       assert.equal(html.includes(`id="${id}"`), true, `missing expected id="${id}" in index.html`);
     }
+    assert.equal(html.includes('id="insightsBadge"'), false, "review nav must stay silent without a reminder badge");
+    assert.equal(html.includes('id="sidebarStreakPill"'), false, "sidebar must stay silent without a streak nudge pill");
     assert.equal(html.includes('class="skip-link"'), true, "missing skip link in index.html");
   });
 

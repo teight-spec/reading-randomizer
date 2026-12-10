@@ -386,8 +386,18 @@ function buildRecallCards({
   const today = dayKey(now);
   const reviewedTodayCount = Number(reviewState?.reviewedDays?.[today] || 0);
 
+  const browseCards = [...candidates]
+    .sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === "mark" ? -1 : 1;
+      const aTs = Date.parse(a.createdAt || "") || 0;
+      const bTs = Date.parse(b.createdAt || "") || 0;
+      return bTs - aTs;
+    })
+    .map(({ priority: _priority, ...card }) => card);
+
   return {
     recallCards: dueCards.slice(0, Math.max(1, limit)).map(({ priority: _priority, ...card }) => card),
+    browseCards,
     dueCount: dueCards.length,
     totalPoolCount: candidates.length,
     reviewedTodayCount
@@ -402,13 +412,357 @@ function safeHostFromUrl(value = "") {
   }
 }
 
+function compactDomainToken(domain = "") {
+  return String(domain || "")
+    .toLowerCase()
+    .replace(/^www\./, "")
+    .replace(/\.[a-z]{2,}(?:\.[a-z]{2,})?$/, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function looksLikeTagList(text = "") {
+  const commas = (String(text).match(/[,，、]/g) || []).length;
+  return commas >= 2;
+}
+
+function cleanPublisherName(rawTitle = "", domain = "") {
+  const host = String(domain || "").trim().replace(/^www\./, "");
+  const raw = String(rawTitle || "").replace(/\s+/g, " ").trim();
+  if (!raw) return host || "其他来源";
+  if (raw.length <= 24 && !/[|·—–:]/.test(raw) && !looksLikeTagList(raw)) {
+    return raw;
+  }
+
+  const domainToken = compactDomainToken(host);
+  const genericSegments = new Set(["home", "homepage", "world edition", "首页", "官网", "官方网站"]);
+  const rawParts = raw
+    .split(/\s*(?:\||｜|—|–|\s-\s)\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const parts = rawParts.filter((part) => !genericSegments.has(part.toLowerCase()));
+
+  if (rawParts.length > 1 && parts.length >= 1) {
+    if (parts.length === 1 && !looksLikeTagList(parts[0])) {
+      const beforeColon = parts[0].split(/[:：]/)[0].trim();
+      return beforeColon.length >= 2 ? beforeColon : parts[0];
+    }
+    if (domainToken) {
+      const domainMatch = parts.find((part) => {
+        const token = part.toLowerCase().replace(/[^a-z0-9]/g, "");
+        return token.length >= 2 && part.length <= 32 && (token.includes(domainToken) || domainToken.includes(token));
+      });
+      if (domainMatch) {
+        const beforeColon = domainMatch.split(/[:：]/)[0].trim();
+        if (beforeColon && beforeColon.length >= 2 && !looksLikeTagList(beforeColon)) {
+          return beforeColon;
+        }
+        return domainMatch;
+      }
+    }
+    const cleanShort = parts.find((part) => part.length >= 2 && part.length <= 32 && !looksLikeTagList(part));
+    if (cleanShort) {
+      const beforeColon = cleanShort.split(/[:：]/)[0].trim();
+      return beforeColon.length >= 2 ? beforeColon : cleanShort;
+    }
+  }
+
+  const beforeColon = raw.split(/[:：]/)[0].trim();
+  if (beforeColon && beforeColon.length >= 2 && beforeColon.length <= 36 && !looksLikeTagList(beforeColon)) {
+    return beforeColon;
+  }
+
+  if (looksLikeTagList(raw) && host) {
+    return host;
+  }
+
+  return raw.length > 36 ? `${raw.slice(0, 35).trim()}…` : raw;
+}
+
+function parseTimestampMs(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  const parsed = Date.parse(String(value || ""));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function buildSiteLookup(sites = []) {
+  const byId = new Map();
+  const byDomain = new Map();
+  for (const site of sites || []) {
+    if (!site) continue;
+    if (site.id) byId.set(site.id, site);
+    const domain = String(site.domain || safeHostFromUrl(site.url)).replace(/^www\./, "").toLowerCase();
+    if (domain && !byDomain.has(domain)) byDomain.set(domain, site);
+  }
+  return { byId, byDomain };
+}
+
+function buildReadingFootprints({
+  articles = [],
+  sessions = [],
+  shelf = [],
+  history = { openedArticles: [], readArticles: [] },
+  sites = []
+} = {}) {
+  const { byId, byDomain } = buildSiteLookup(sites);
+  const byKey = new Map();
+
+  const resolveMeta = ({ siteId, siteTitle, siteDomain, url }) => {
+    const domain = String(siteDomain || safeHostFromUrl(url)).replace(/^www\./, "").toLowerCase();
+    const matchedSite = (siteId && byId.get(siteId)) || (domain && byDomain.get(domain)) || null;
+    const rawTitle = siteTitle || matchedSite?.title || domain;
+    return {
+      siteDomain: domain || matchedSite?.domain || "",
+      siteName: cleanPublisherName(rawTitle, domain || matchedSite?.domain || ""),
+      folderName: matchedSite?.folderPath || ""
+    };
+  };
+
+  const upsert = (rawUrl, patch = {}) => {
+    const normalized = normalizeUrl(rawUrl) || String(rawUrl || "").trim();
+    if (!normalized || !/^https?:\/\//i.test(normalized)) return null;
+    const existing = byKey.get(normalized) || {
+      url: rawUrl || normalized,
+      canonicalUrl: normalized,
+      title: "",
+      siteName: "",
+      siteDomain: "",
+      folderName: "",
+      articleId: null,
+      offlineReadable: false,
+      isArchived: false,
+      inLaterShelf: false,
+      activeMs: 0,
+      progressPercent: 0,
+      wordCount: 0,
+      lastReadAt: null,
+      lastReadTs: 0,
+      completedAt: null,
+      sessionCount: 0
+    };
+
+    const meta = resolveMeta({
+      siteId: patch.siteId,
+      siteTitle: patch.siteTitle,
+      siteDomain: patch.siteDomain,
+      url: rawUrl || normalized
+    });
+
+    if (patch.title && (!existing.title || patch.preferTitle)) {
+      existing.title = String(patch.title).replace(/\s+/g, " ").trim();
+    }
+    if (meta.siteName && (!existing.siteName || existing.siteName === existing.siteDomain)) {
+      existing.siteName = meta.siteName;
+    }
+    if (meta.siteDomain && !existing.siteDomain) {
+      existing.siteDomain = meta.siteDomain;
+    }
+    if (meta.folderName && !existing.folderName) {
+      existing.folderName = meta.folderName;
+    }
+    if (patch.articleId) existing.articleId = patch.articleId;
+    if (patch.offlineReadable) existing.offlineReadable = true;
+    if (patch.isArchived) existing.isArchived = true;
+    if (patch.inLaterShelf) existing.inLaterShelf = true;
+    if (patch.addActiveMs) existing.activeMs += Math.max(0, Number(patch.addActiveMs) || 0);
+    if (patch.minActiveMs) existing.activeMs = Math.max(existing.activeMs, Math.max(0, Number(patch.minActiveMs) || 0));
+    if (patch.progressPercent !== undefined) {
+      existing.progressPercent = Math.max(existing.progressPercent, Math.min(100, Math.max(0, Number(patch.progressPercent) || 0)));
+    }
+    if (patch.wordCount) existing.wordCount = Math.max(existing.wordCount, Number(patch.wordCount) || 0);
+    if (patch.completedAt) existing.completedAt = patch.completedAt;
+    if (patch.incrementSession) existing.sessionCount += 1;
+
+    const ts = parseTimestampMs(patch.timestamp);
+    if (ts > existing.lastReadTs) {
+      existing.lastReadTs = ts;
+      existing.lastReadAt = new Date(ts).toISOString();
+    }
+
+    byKey.set(normalized, existing);
+    return existing;
+  };
+
+  for (const article of articles || []) {
+    upsert(article.originalUrl || article.canonicalUrl, {
+      title: article.title,
+      preferTitle: true,
+      siteId: article.siteId,
+      siteTitle: article.siteTitle,
+      siteDomain: article.siteDomain,
+      articleId: article.id,
+      offlineReadable: Boolean(article.offlineReadable),
+      isArchived: true,
+      minActiveMs: article.activeReadingMs,
+      progressPercent: 100,
+      wordCount: estimateWordCountFromArticle(article),
+      completedAt: article.completedAt,
+      timestamp: article.completedAt
+    });
+  }
+
+  for (const session of sessions || []) {
+    upsert(session.articleUrl, {
+      title: session.articleTitle,
+      siteId: session.siteId,
+      siteTitle: session.siteTitle,
+      siteDomain: session.siteDomain,
+      addActiveMs: session.activeMs,
+      progressPercent: session.progressPercent,
+      completedAt: session.completedAt,
+      timestamp: session.lastSeenAt || session.startedAt,
+      incrementSession: true
+    });
+  }
+
+  for (const item of shelf || []) {
+    upsert(item.articleUrl || item.canonicalUrl, {
+      title: item.articleTitle,
+      siteId: item.siteId,
+      siteTitle: item.siteTitle,
+      siteDomain: item.siteDomain,
+      inLaterShelf: item.kind === "later",
+      progressPercent: item.progressPercent,
+      timestamp: item.updatedAt
+    });
+  }
+
+  for (const entry of history?.openedArticles || []) {
+    upsert(entry.articleUrl, {
+      title: entry.articleTitle,
+      siteId: entry.siteId,
+      siteTitle: entry.siteTitle,
+      timestamp: entry.openedAt
+    });
+  }
+
+  for (const entry of history?.readArticles || []) {
+    upsert(entry.articleUrl, {
+      title: entry.articleTitle,
+      siteId: entry.siteId,
+      siteTitle: entry.siteTitle,
+      timestamp: entry.readAt
+    });
+  }
+
+  return [...byKey.values()]
+    .filter((item) => item.title && item.lastReadTs > 0)
+    .sort((a, b) => b.lastReadTs - a.lastReadTs);
+}
+
+function buildPeriodSummary(footprints = [], { marksList = [], now = Date.now(), windowDays = null } = {}) {
+  const cutoffTs = windowDays ? now - windowDays * DAY_MS : 0;
+  const scoped = windowDays
+    ? footprints.filter((item) => item.lastReadTs >= cutoffTs)
+    : footprints;
+
+  const activeDays = new Set();
+  const sourceCounts = new Map();
+  const folderCounts = new Map();
+  let archivedCount = 0;
+  let totalActiveMs = 0;
+
+  for (const item of scoped) {
+    if (item.isArchived) archivedCount += 1;
+    totalActiveMs += Math.max(0, Number(item.activeMs || 0));
+    if (item.lastReadAt) activeDays.add(dayKey(item.lastReadTs));
+
+    const sourceKey = item.siteName || item.siteDomain || "其他来源";
+    const src = sourceCounts.get(sourceKey) || {
+      name: sourceKey,
+      domain: item.siteDomain || "",
+      folder: item.folderName || "",
+      count: 0,
+      activeMs: 0
+    };
+    src.count += 1;
+    src.activeMs += Math.max(0, Number(item.activeMs || 0));
+    if (!src.folder && item.folderName) src.folder = item.folderName;
+    sourceCounts.set(sourceKey, src);
+
+    if (item.folderName) {
+      const folder = folderCounts.get(item.folderName) || { name: item.folderName, count: 0 };
+      folder.count += 1;
+      folderCounts.set(item.folderName, folder);
+    }
+  }
+
+  const scopedMarks = windowDays
+    ? marksList.filter((mark) => parseTimestampMs(mark.createdAt) >= cutoffTs)
+    : marksList;
+
+  const topSources = [...sourceCounts.values()]
+    .sort((a, b) => b.count - a.count || b.activeMs - a.activeMs)
+    .slice(0, 6)
+    .map((src) => ({
+      name: src.name,
+      domain: src.domain,
+      folder: src.folder,
+      count: src.count,
+      activeMinutes: Math.round(src.activeMs / 60_000)
+    }));
+
+  const folderTotal = [...folderCounts.values()].reduce((sum, item) => sum + item.count, 0);
+  const folderDistribution = [...folderCounts.values()]
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 6)
+    .map((item) => ({
+      name: item.name,
+      count: item.count,
+      share: folderTotal > 0 ? Math.max(1, Math.round((item.count / folderTotal) * 100)) : 0
+    }));
+
+  return {
+    articlesRead: scoped.length,
+    archivedCount,
+    marksCount: scopedMarks.length,
+    activeReadingMs: totalActiveMs,
+    activeReadingMinutes: Math.round(totalActiveMs / 60_000),
+    activeDays: activeDays.size,
+    uniqueSources: sourceCounts.size,
+    topSources,
+    folderDistribution,
+    footprints: scoped.slice(0, 36).map(({ lastReadTs: _ts, ...item }) => ({
+      ...item,
+      activeMinutes: Math.round(item.activeMs / 60_000)
+    }))
+  };
+}
+
+function computeReadingRhythm(activeHours = [], activeDays30d = 0) {
+  if (!Array.isArray(activeHours) || activeHours.length < 3) {
+    return {
+      dominantWindow: "",
+      summary: activeDays30d > 0 ? `近 30 天里，有 ${activeDays30d} 天翻开过书页` : "慢慢读，记录会安静地留在这里"
+    };
+  }
+  const buckets = [
+    { label: "清晨", match: (h) => h >= 5 && h <= 8, count: 0 },
+    { label: "上午", match: (h) => h >= 9 && h <= 11, count: 0 },
+    { label: "午后", match: (h) => h >= 12 && h <= 17, count: 0 },
+    { label: "傍晚", match: (h) => h >= 18 && h <= 21, count: 0 },
+    { label: "夜间", match: (h) => h >= 22 || h <= 4, count: 0 }
+  ];
+  for (const hour of activeHours) {
+    const hit = buckets.find((bucket) => bucket.match(hour));
+    if (hit) hit.count += 1;
+  }
+  buckets.sort((a, b) => b.count - a.count);
+  const top = buckets[0];
+  const dominantWindow = top.count / activeHours.length >= 0.3 ? top.label : "";
+  const summary = dominantWindow
+    ? `近 30 天有 ${activeDays30d} 天在读，偏爱在${dominantWindow}翻开长文`
+    : `近 30 天有 ${activeDays30d} 天在读，阅读时间分布得很从容`;
+  return { dominantWindow, summary };
+}
+
 class ReadingInsightsService {
-  constructor({ userDataPath, knowledgeDatabase, readingLoopStore, historyStore } = {}) {
+  constructor({ userDataPath, knowledgeDatabase, readingLoopStore, historyStore, siteStore } = {}) {
     this.userDataPath = userDataPath;
     this.filePath = path.join(userDataPath, "review-state.json");
     this.knowledgeDatabase = knowledgeDatabase;
     this.readingLoopStore = readingLoopStore;
     this.historyStore = historyStore;
+    this.siteStore = siteStore;
     this.enqueue = createSerialQueue();
   }
 
@@ -481,22 +835,26 @@ class ReadingInsightsService {
   }
 
   async getInsights({ now = Date.now(), recallLimit = DEFAULT_RECALL_LIMIT } = {}) {
-    const dataset = this.knowledgeDatabase?.getInsightsDataset?.() || { articles: [], sessions: [] };
+    const dataset = this.knowledgeDatabase?.getInsightsDataset?.() || { articles: [], sessions: [], shelf: [] };
     const loopState = (await this.readingLoopStore?.load?.()) || { marksByUrl: {} };
     const history = (await this.historyStore?.load?.()) || { openedArticles: [], readArticles: [] };
+    const sites = (await this.siteStore?.listSites?.().catch?.(() => [])) || [];
     const reviewState = await this.loadReviewState();
 
     const articles = Array.isArray(dataset.articles) ? dataset.articles : [];
     const sessions = Array.isArray(dataset.sessions) ? dataset.sessions : [];
+    const shelf = Array.isArray(dataset.shelf) ? dataset.shelf : [];
     const marksByUrl = loopState?.marksByUrl && typeof loopState.marksByUrl === "object" ? loopState.marksByUrl : {};
 
     let totalMarks = 0;
+    const marksList = [];
     const markActivity = [];
     for (const marks of Object.values(marksByUrl)) {
       if (!Array.isArray(marks)) continue;
       for (const mark of marks) {
         if (!mark?.quote) continue;
         totalMarks += 1;
+        marksList.push(mark);
         if (mark.createdAt) {
           markActivity.push({ timestamp: mark.createdAt, count: 1, words: 0 });
         }
@@ -515,7 +873,7 @@ class ReadingInsightsService {
       totalWords += words;
       totalReadingMs += Number(article.activeReadingMs || 0);
 
-      const siteName = article.siteTitle || article.siteDomain || safeHostFromUrl(article.originalUrl) || "其他来源";
+      const siteName = cleanPublisherName(article.siteTitle || article.siteDomain || safeHostFromUrl(article.originalUrl), article.siteDomain || safeHostFromUrl(article.originalUrl));
       const siteItem = siteCounts.get(siteName) || { name: siteName, domain: article.siteDomain || "", count: 0, words: 0 };
       siteItem.count += 1;
       siteItem.words += words;
@@ -555,10 +913,25 @@ class ReadingInsightsService {
       }
     }
 
+    const footprints = buildReadingFootprints({ articles, sessions, shelf, history, sites });
+    const period7d = buildPeriodSummary(footprints, { marksList, now, windowDays: 7 });
+    const period30d = buildPeriodSummary(footprints, { marksList, now, windowDays: 30 });
+    const periodAll = buildPeriodSummary(footprints, { marksList, now, windowDays: null });
+    const laterShelfCount = shelf.filter((item) => item.kind === "later").length;
+
     const streak = computeStreakAndHeatmap(activityEvents, { now, days: 30 });
+    const activeDays30d = streak.heatmap30d.filter((cell) => cell.count > 0).length;
+    const rhythm = computeReadingRhythm(activeHours, activeDays30d);
+
     const topSites = [...siteCounts.values()]
       .sort((a, b) => b.count - a.count || b.words - a.words)
       .slice(0, 6);
+    const effectiveTopSites = topSites.length ? topSites : periodAll.topSources.map((s) => ({
+      name: s.name,
+      domain: s.domain,
+      count: s.count,
+      words: 0
+    }));
     const topCategories = [...categoryCounts.values()]
       .sort((a, b) => b.count - a.count)
       .slice(0, 6);
@@ -567,7 +940,7 @@ class ReadingInsightsService {
       totalFinished: articles.length,
       totalMarks,
       totalWords,
-      topSites,
+      topSites: effectiveTopSites,
       topCategories,
       activeHours,
       currentStreak: streak.currentStreak
@@ -580,6 +953,17 @@ class ReadingInsightsService {
       limit: recallLimit
     });
 
+    const enrichedBrowseCards = recall.browseCards.map((card) => ({
+      ...card,
+      siteTitle: cleanPublisherName(card.siteTitle, card.siteDomain)
+    }));
+    const enrichedRecallCards = recall.recallCards.map((card) => ({
+      ...card,
+      siteTitle: cleanPublisherName(card.siteTitle, card.siteDomain)
+    }));
+
+    const totalActiveReadingMs = Math.max(totalReadingMs, periodAll.activeReadingMs);
+
     return {
       generatedAt: new Date(now).toISOString(),
       streak: {
@@ -589,18 +973,28 @@ class ReadingInsightsService {
         activeDaysTotal: streak.activeDaysTotal
       },
       heatmap30d: streak.heatmap30d,
+      rhythm,
       milestones: {
         totalFinished: articles.length,
         totalArchived: articles.length,
+        totalEngagedArticles: periodAll.articlesRead,
         totalMarks,
+        laterShelfCount,
+        uniqueSourcesCount: periodAll.uniqueSources,
         totalWords,
-        totalReadingMinutes: Math.round(totalReadingMs / 60_000),
+        totalReadingMinutes: Math.round(totalActiveReadingMs / 60_000),
         bookEquivalent
       },
-      topSites,
+      periods: {
+        "7d": period7d,
+        "30d": period30d,
+        all: periodAll
+      },
+      topSites: effectiveTopSites,
       topCategories,
       persona,
-      recallCards: recall.recallCards,
+      recallCards: enrichedRecallCards,
+      browseCards: enrichedBrowseCards,
       recallSummary: {
         dueCount: recall.dueCount,
         totalPoolCount: recall.totalPoolCount,
@@ -615,9 +1009,13 @@ module.exports = {
   WALDEN_WORDS,
   ReadingInsightsService,
   advanceReviewCard,
+  buildPeriodSummary,
+  buildReadingFootprints,
   buildRecallCards,
+  cleanPublisherName,
   computeBookEquivalent,
   computeReadingPersona,
+  computeReadingRhythm,
   computeStreakAndHeatmap,
   estimateWordCount,
   estimateWordCountFromArticle,

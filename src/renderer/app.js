@@ -116,7 +116,6 @@ const elements = {
   resumeFreshButton: document.querySelector("#resumeFreshButton"),
   nextReadingNotice: document.querySelector("#nextReadingNotice"),
   insightsButton: document.querySelector("#insightsButton"),
-  sidebarStreakPill: document.querySelector("#sidebarStreakPill"),
   closeInsightsButton: document.querySelector("#closeInsightsButton"),
   generateDnaCardButton: document.querySelector("#generateDnaCardButton"),
   readingTimeRemaining: document.querySelector("#readingTimeRemaining"),
@@ -640,7 +639,7 @@ function handleDocumentClick(event) {
   if (button === elements.closeShelfButton) { runAction("reading:today", returnToToday); return; }
   if (button.dataset.shelfReturn) { runAction("shelf:back", () => window.ShelfUI?.returnToQueue?.()); return; }
   if (button.dataset.queueCapture) { window.QueueCapture?.open(button); return; }
-  if (button === elements.insightsButton || button === elements.sidebarStreakPill) { runAction("insights:open", () => window.InsightsUI?.open?.()); return; }
+  if (button === elements.insightsButton) { runAction("insights:open", () => window.InsightsUI?.open?.()); return; }
   if (button === elements.closeInsightsButton) { showReader(); return; }
   if (button === elements.generateDnaCardButton) { window.InsightsUI?.openDnaCard?.(); return; }
   if (button === elements.listenButton) { window.VoiceReader?.toggle?.(elements.readerArticle); return; }
@@ -707,6 +706,22 @@ function handleDocumentClick(event) {
   }
   if (button.dataset.themeChoice) {
     setReaderTheme(button.dataset.themeChoice);
+    return;
+  }
+  if (button.dataset.insightsRange) {
+    window.InsightsUI?.setRange?.(button.dataset.insightsRange);
+    return;
+  }
+  if (button.dataset.footprintFilter) {
+    window.InsightsUI?.setFootprintFilter?.(button.dataset.footprintFilter);
+    return;
+  }
+  if (button.dataset.footprintMore) {
+    window.InsightsUI?.toggleFootprintsExpanded?.();
+    return;
+  }
+  if (button.dataset.footprintAction) {
+    runAction(`insights:${button.dataset.footprintAction}`, () => window.InsightsUI?.handleFootprintAction?.(button));
     return;
   }
   if (button.dataset.recallAction) {

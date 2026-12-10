@@ -1105,22 +1105,58 @@ class KnowledgeDatabase {
     const sessions = this.db.prepare(`
       SELECT
         article_url AS articleUrl,
+        article_title AS articleTitle,
+        site_id AS siteId,
+        site_title AS siteTitle,
+        site_domain AS siteDomain,
         started_at AS startedAt,
         last_seen_at AS lastSeenAt,
         active_ms AS activeMs,
+        progress_percent AS progressPercent,
         completed_at AS completedAt
       FROM reading_sessions
       ORDER BY last_seen_at DESC
       LIMIT 2000
     `).all().map((row) => ({
       articleUrl: row.articleUrl || "",
+      articleTitle: row.articleTitle || "",
+      siteId: row.siteId || "",
+      siteTitle: row.siteTitle || "",
+      siteDomain: row.siteDomain || "",
       startedAt: row.startedAt || null,
       lastSeenAt: row.lastSeenAt || null,
       activeMs: Number(row.activeMs || 0),
+      progressPercent: Number(row.progressPercent || 0),
       completedAt: row.completedAt || null
     }));
 
-    return { articles, sessions };
+    const shelf = this.db.prepare(`
+      SELECT
+        kind,
+        canonical_url AS canonicalUrl,
+        article_url AS articleUrl,
+        article_title AS articleTitle,
+        site_id AS siteId,
+        site_title AS siteTitle,
+        site_domain AS siteDomain,
+        progress_percent AS progressPercent,
+        updated_at AS updatedAt
+      FROM reading_shelf
+      ORDER BY updated_at DESC
+      LIMIT 200
+    `).all().map((row) => ({
+      kind: row.kind || "recent",
+      canonicalUrl: row.canonicalUrl || "",
+      articleUrl: row.articleUrl || "",
+      articleTitle: row.articleTitle || "",
+      siteId: row.siteId || "",
+      siteTitle: row.siteTitle || "",
+      siteDomain: row.siteDomain || "",
+      progressPercent: Number(row.progressPercent || 0),
+      updatedAt: row.updatedAt || null
+    }));
+
+    return { articles, sessions, shelf };
   }
 
   ensureTag(name) {

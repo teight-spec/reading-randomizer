@@ -51,9 +51,11 @@ app.once("browser-window-created", (_event, win) => {
     }
     try {
       await until("!!window.KnowledgeUI?.elements");
-      stage = "open the recall studio";
+      stage = "open the silent review view";
+      assert.equal(await js("Boolean(document.querySelector('#insightsBadge') || document.querySelector('#sidebarStreakPill'))"), false);
       await click("#insightsButton");
       await until("document.querySelector('.recall-card')?.dataset.recallCardId==='mark:synthetic-mark'");
+      await until("document.querySelectorAll('#insightsFootprintsSlot .footprint-row').length > 0");
       await click('[data-recall-action="card"]');
       await until("!document.querySelector('#quoteCardModal').classList.contains('hidden')");
       assert.equal(await js("document.querySelector('#quoteCardQuoteInput').value"), term);
@@ -65,7 +67,7 @@ app.once("browser-window-created", (_event, win) => {
       await click('[data-recall-action="reread"]');
       await until("document.querySelector('#rereaderHits').textContent==='1 / 2'");
       assert.equal(await js("[...(CSS.highlights.get('suiyue-find-current') || [])][0]?.toString()"), term);
-      assert.equal(await js("document.querySelector('#closeRereader').textContent"), "← 返回重温");
+      assert.equal(await js("document.querySelector('#closeRereader').textContent"), "← 返回回顾");
       assert.ok(await js("document.querySelector('#rereaderScroll').scrollTop") > 1000);
       await click("#rereaderNext");
       await until("document.querySelector('#rereaderHits').textContent==='2 / 2'");

@@ -247,7 +247,8 @@ async function startApplication() {
     userDataPath: app.getPath("userData"),
     knowledgeDatabase,
     readingLoopStore: readingLoopService.store,
-    historyStore
+    historyStore,
+    siteStore
   });
   installRequestBlocker(session.defaultSession);
   networkDiagnostics = installNetworkDiagnostics({

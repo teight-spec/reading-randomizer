@@ -67,6 +67,5 @@
 body:has(#onboardingView:not(.hidden), #localIntakeDialog[open]) { min-width: 0; min-height: 0; overflow: hidden; }
 .source-sidebar { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
 .reader-app:has(#onboardingView:not(.hidden)) .source-sidebar { grid-template-rows: auto auto minmax(0, 1fr) auto; }
-.reader-app:has(#onboardingView:not(.hidden)) #sidebarStreakPill { display: none; }
 .main-workspace:has(#onboardingView:not(.hidden)) { grid-template-rows: minmax(0, 1fr); }
 .main-workspace:has(#onboardingView:not(.hidden)) > .topbar { display: none; }

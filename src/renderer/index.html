@@ -42,14 +42,8 @@
         </button>
         <button id="insightsButton" class="sidebar-nav-item" type="button">
           <span>回顾</span>
-          <em id="insightsBadge" class="nav-badge hidden">0</em>
         </button>
       </nav>
-
-      <button id="sidebarStreakPill" class="sidebar-streak-pill" type="button" title="查看每日重温与阅读统计">
-        <span class="sidebar-streak-dot" aria-hidden="true"></span>
-        <span id="sidebarStreakText">开启今日阅读</span>
-      </button>
 
       <div class="sidebar-spacer" aria-hidden="true"></div>
 
@@ -300,34 +294,55 @@
           </section>
         </section>
 
-        <section id="insightsView" class="insights-view hidden" aria-label="每日重温与阅读回顾">
+        <section id="insightsView" class="insights-view hidden" aria-label="阅读回顾">
           <div class="insights-container">
-            <header class="library-header">
+            <header class="library-header insights-header">
               <div>
-                <span class="eyebrow">每日重温 · 阅读统计</span>
+                <span class="eyebrow">静默记录 · 随时翻看</span>
                 <h1>回顾</h1>
-                <p id="insightsSubtitle">让读过的句子与想法，在恰当的时候再次回到眼前。</p>
+                <p id="insightsSubtitle">静静收着你读过的文章、留下的句子与阅读脉络，不打扰，不提醒。</p>
               </div>
               <div class="library-header-actions">
-                <button id="generateDnaCardButton" type="button">生成回顾卡片</button>
+                <button id="generateDnaCardButton" class="ghost" type="button">导出回顾卡</button>
                 <button id="closeInsightsButton" class="ghost" type="button">返回阅读</button>
               </div>
             </header>
 
-            <section id="recallSection" class="insights-section">
-              <div class="insights-section-head">
-                <h2>今日重温</h2>
-                <span id="recallSectionMeta">间隔重复 · 本地记录</span>
+            <div class="insights-toolbar" role="group" aria-label="时间范围">
+              <div class="insights-segmented">
+                <button type="button" class="insights-range-btn" data-insights-range="7d" aria-pressed="false">近 7 天</button>
+                <button type="button" class="insights-range-btn active" data-insights-range="30d" aria-pressed="true">近 30 天</button>
+                <button type="button" class="insights-range-btn" data-insights-range="all" aria-pressed="false">全部记录</button>
               </div>
-              <div id="recallCardSlot"></div>
+              <span id="insightsRangeHint" class="insights-range-hint">全部仅存于本地，不推送任何提醒</span>
+            </div>
+
+            <section id="insightsOverviewSection" class="insights-section" aria-label="阅读概览">
+              <div id="readingDnaContent"></div>
             </section>
 
-            <section id="readingDnaSection" class="insights-section">
+            <section id="insightsFootprintsSection" class="insights-section" aria-label="阅读足迹">
               <div class="insights-section-head">
-                <h2>阅读统计</h2>
-                <span id="dnaSectionMeta">基于本地已完成阅读估算</span>
+                <div class="insights-section-title-group">
+                  <h2>阅读足迹</h2>
+                  <span id="footprintsSectionMeta">按最近阅读整理</span>
+                </div>
+                <div class="insights-footprint-tabs" role="group" aria-label="足迹筛选">
+                  <button type="button" class="insights-filter-btn active" data-footprint-filter="engaged" aria-pressed="true">停留细读</button>
+                  <button type="button" class="insights-filter-btn" data-footprint-filter="all" aria-pressed="false">全部翻过</button>
+                </div>
               </div>
-              <div id="readingDnaContent"></div>
+              <div id="insightsFootprintsSlot"></div>
+            </section>
+
+            <section id="recallSection" class="insights-section" aria-label="随便翻一页">
+              <div class="insights-section-head">
+                <div class="insights-section-title-group">
+                  <h2>随便翻一页</h2>
+                  <span id="recallSectionMeta">自愿翻阅 · 划线与归档</span>
+                </div>
+              </div>
+              <div id="recallCardSlot"></div>
             </section>
           </div>
         </section>

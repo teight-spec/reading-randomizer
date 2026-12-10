@@ -223,6 +223,8 @@
       totalWords: 0,
       bookEquivalent: { label: "开启你的阅读度量" }
     };
+    const periodAll = insights.periods?.all || insights.periods?.["30d"] || null;
+    const rhythm = insights.rhythm || { summary: "慢慢读，记录会安静地留在这里" };
     return {
       mode: "dna",
       theme: themeId,
@@ -230,6 +232,8 @@
       persona,
       streak,
       milestones,
+      rhythm,
+      periodAll,
       topSites: Array.isArray(insights.topSites) ? insights.topSites.slice(0, 4) : [],
       heatmap30d: Array.isArray(insights.heatmap30d) ? insights.heatmap30d.slice(-30) : []
     };
@@ -567,24 +571,25 @@
     ctx.font = '600 11px "PingFang SC", -apple-system, sans-serif';
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(`SUIYUE READING DNA · ${model.date}`, padX, 66);
+    ctx.fillText(`SUIYUE READING LOG · ${model.date}`, padX, 66);
 
-    // Persona title
+    // Editorial heading
     ctx.fillStyle = theme.quoteColor;
-    ctx.font = '700 34px "Songti SC", "STSong", Georgia, serif';
-    ctx.fillText(model.persona.title || "新芽探索者", padX, 118);
+    ctx.font = '700 32px "Songti SC", "STSong", Georgia, serif';
+    ctx.fillText("阅读回顾", padX, 118);
 
-    // Persona description
+    // Calm rhythm summary
     ctx.fillStyle = theme.muted;
     ctx.font = '400 14px "PingFang SC", -apple-system, sans-serif';
-    const descLines = wrapEditorialText(model.persona.description || "", innerWidth, (s) => ctx.measureText(s).width).slice(0, 3);
+    const summaryCopy = model.rhythm?.summary || model.persona?.description || "慢下来，读一篇。";
+    const descLines = wrapEditorialText(summaryCopy, innerWidth, (s) => ctx.measureText(s).width).slice(0, 3);
     let y = 148;
     for (const line of descLines) {
       ctx.fillText(line, padX, y);
       y += 22;
     }
 
-    // Book equivalent callout bar
+    // Highlight callout bar (top folders or book equivalent)
     const eqY = 212;
     ctx.save();
     drawRoundedRect(ctx, padX, eqY, innerWidth, 44, 8);
@@ -593,14 +598,23 @@
     ctx.restore();
     ctx.fillStyle = theme.accent;
     ctx.font = '600 14px "Songti SC", "STSong", Georgia, serif';
-    ctx.fillText(model.milestones?.bookEquivalent?.label || "开始你的阅读度量", padX + 16, eqY + 27);
+    const topFolders = model.periodAll?.folderDistribution?.slice(0, 3) || [];
+    const calloutText = topFolders.length
+      ? `常读主题：${topFolders.map((f) => `${f.name} ${f.share}%`).join("  ·  ")}`
+      : (model.milestones?.bookEquivalent?.label || "静默本地阅读记录");
+    ctx.fillText(calloutText, padX + 16, eqY + 27);
 
-    // 4-stat grid
+    // 4-stat grid grounded in real reading data
+    const totalArticles = Number(model.milestones?.totalEngagedArticles ?? model.milestones?.totalFinished ?? 0);
+    const totalMins = Number(model.milestones?.totalReadingMinutes || 0);
+    const durationLabel = totalMins >= 60 ? `${(totalMins / 60).toFixed(1).replace(/\.0$/, "")} 小时` : `${totalMins} 分钟`;
+    const activeDays = Number(model.streak?.activeDaysTotal || model.periodAll?.activeDays || 0);
+    const uniqueSources = Number(model.milestones?.uniqueSourcesCount || model.topSites?.length || 0);
     const stats = [
-      { label: "连续阅读", value: `${model.streak?.currentStreak || 0} 天`, sub: `最长 ${model.streak?.longestStreak || 0} 天` },
-      { label: "读完文章", value: `${model.milestones?.totalFinished || 0} 篇`, sub: "本地知识沉淀" },
-      { label: "收藏金句", value: `${model.milestones?.totalMarks || 0} 条`, sub: "划线与批注" },
-      { label: "累计字数", value: formatCompactWords(model.milestones?.totalWords || 0), sub: "真实深读累积" }
+      { label: "读过文章", value: `${totalArticles} 篇`, sub: `知识库归档 ${model.milestones?.totalArchived ?? model.milestones?.totalFinished ?? 0} 篇` },
+      { label: "停留时长", value: durationLabel, sub: `横跨 ${activeDays} 个阅读日` },
+      { label: "读过来源", value: `${uniqueSources} 个`, sub: "跨媒体独立漫游" },
+      { label: "留下摘录", value: `${model.milestones?.totalMarks || 0} 条`, sub: "划线与批注沉淀" }
     ];
     const cardW = (innerWidth - 14) / 2;
     const cardH = 82;
