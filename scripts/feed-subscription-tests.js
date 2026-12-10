@@ -1,0 +1,292 @@
+module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert, os }) {
+  const http = require("node:http");
+  const { SiteStore } = require("../src/main/services/siteStore");
+  const { validateSitePayload } = require("../src/main/services/inputValidation");
+  const { ArticlePipeline } = require("../src/main/services/articlePipeline");
+
+  const NOT_ADDED = "这个订阅地址解析不出文章，订阅没有添加。";
+  const ADDED = "订阅已添加。下一篇会从这些文章里挑一篇。";
+
+  async function withTempDir(prefix, fn) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+    try {
+      return await fn(dir);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  function storyItem(origin, slug) {
+    return `<item><title>${slug}</title><link>${origin}/posts/${slug}</link><pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate></item>`;
+  }
+
+  async function listen(handler) {
+    const server = http.createServer(handler);
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address();
+    const origin = `http://127.0.0.1:${port}`;
+    return {
+      origin,
+      close: () => new Promise((resolve) => server.close(resolve))
+    };
+  }
+
+  test("site payload accepts a subscription URL without a homepage", () => {
+    const feedOnly = validateSitePayload({
+      title: "纸刊",
+      url: "  ",
+      folderPath: "文学板块",
+      feedUrl: "https://paper.example/rss.xml"
+    });
+    assert.equal(feedOnly.url, "");
+    assert.equal(feedOnly.feedUrl, "https://paper.example/rss.xml");
+    assert.equal(feedOnly.title, "纸刊");
+    assert.throws(
+      () => validateSitePayload({ url: "", feedUrl: "" }),
+      /请填写网站地址，或只粘贴一个订阅地址/
+    );
+    assert.throws(
+      () => validateSitePayload({ url: "https://paper.example/", feedUrl: "ftp://paper.example/rss.xml" }),
+      /Feed URL/
+    );
+  });
+
+  test("a feed-only RSS or Atom URL is stored as an article source and enters the candidate pool", async () => {
+    const stories = ["story-one", "story-two", "story-three", "story-four", "story-five"];
+    const endpoint = await listen((req, res) => {
+      const requestPath = new URL(req.url, "http://127.0.0.1").pathname;
+      if (requestPath === "/rss.xml") {
+        res.writeHead(200, { "Content-Type": "application/rss+xml" });
+        res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>Paper</title>${stories.map((slug) => storyItem(endpoint.origin, slug)).join("")}</channel></rss>`);
+        return;
+      }
+      if (requestPath === "/atom.xml") {
+        res.writeHead(200, { "Content-Type": "application/atom+xml" });
+        res.end(`<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Atom Paper</title><entry><title>Atom Story</title><link rel="alternate" href="${endpoint.origin}/posts/atom-story"/><updated>2026-12-01T00:00:00Z</updated></entry></feed>`);
+        return;
+      }
+      res.writeHead(404);
+      res.end("missing");
+    });
+
+    try {
+      await withTempDir("feed-only-add-", async (dir) => {
+        const store = new SiteStore(dir);
+        const feedUrl = `${endpoint.origin}/rss.xml`;
+        const site = await store.addSite({
+          title: "纸刊",
+          url: "",
+          folderPath: "文学板块",
+          feedUrl
+        });
+        assert.equal(site.url, feedUrl);
+        assert.equal(site.title, "纸刊");
+        assert.equal(site.folderPath, "文学板块");
+        assert.deepEqual(site.articleSources, [{ type: "feed", url: feedUrl, title: "订阅" }]);
+        assert.equal(site.articleSources[0].guessed, undefined);
+
+        const reloaded = await new SiteStore(dir).listSites();
+        assert.equal(reloaded.length, 1);
+        assert.equal(JSON.stringify(reloaded[0].articleSources), JSON.stringify(site.articleSources));
+
+        const candidates = await new ArticlePipeline().getCandidates(reloaded[0], {
+          limit: 12,
+          timeoutMs: 8000,
+          enabledStages: ["feed-sitemap"]
+        });
+        assert.equal(candidates.some((article) => article.url === `${endpoint.origin}/posts/story-one`), true);
+
+        const atom = await store.addSite({
+          title: "",
+          url: "",
+          feedUrl: `${endpoint.origin}/atom.xml`
+        });
+        assert.equal(atom.url, `${endpoint.origin}/atom.xml`);
+        assert.equal(atom.articleSources[0].url, `${endpoint.origin}/atom.xml`);
+        assert.equal(atom.articleSources.length, 1);
+      });
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  test("a homepage plus a parsable subscription keeps the homepage and only that feed", async () => {
+    const endpoint = await listen((req, res) => {
+      if (new URL(req.url, "http://127.0.0.1").pathname === "/rss.xml") {
+        const items = ["alpha-story", "beta-story", "gamma-story", "delta-story", "epsilon-story"]
+          .map((slug) => storyItem(endpoint.origin, slug))
+          .join("");
+        res.writeHead(200, { "Content-Type": "application/rss+xml" });
+        res.end(`<?xml version="1.0"?><rss version="2.0"><channel>${items}</channel></rss>`);
+        return;
+      }
+      res.writeHead(404);
+      res.end("missing");
+    });
+    try {
+      await withTempDir("feed-with-home-", async (dir) => {
+        const store = new SiteStore(dir);
+        const homepage = "https://paper.example/";
+        const feedUrl = `${endpoint.origin}/rss.xml`;
+        const site = await store.addSite({
+          title: "纸刊",
+          url: homepage,
+          feedUrl
+        });
+        assert.equal(site.url, homepage);
+        assert.deepEqual(site.articleSources, [{ type: "feed", url: feedUrl, title: "订阅" }]);
+        const candidates = await new ArticlePipeline().getCandidates(site, {
+          limit: 8,
+          timeoutMs: 8000,
+          enabledStages: ["feed-sitemap"]
+        });
+        assert.equal(candidates.some((article) => article.url === `${endpoint.origin}/posts/alpha-story`), true);
+      });
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  test("an unparsable subscription is not added", async () => {
+    const endpoint = await listen((req, res) => {
+      const requestPath = new URL(req.url, "http://127.0.0.1").pathname;
+      if (requestPath === "/page") {
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end("<html><body><p>Not a feed</p></body></html>");
+        return;
+      }
+      if (requestPath === "/empty.xml") {
+        res.writeHead(200, { "Content-Type": "application/rss+xml" });
+        res.end("<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Empty</title></channel></rss>");
+        return;
+      }
+      if (requestPath === "/home.xml") {
+        res.writeHead(200, { "Content-Type": "application/rss+xml" });
+        res.end(`<?xml version="1.0"?><rss version="2.0"><channel><item><title>Home</title><link>${endpoint.origin}/</link></item></channel></rss>`);
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("missing");
+    });
+
+    try {
+      await withTempDir("feed-reject-", async (dir) => {
+        const store = new SiteStore(dir);
+        const badFeeds = [
+          `${endpoint.origin}/page`,
+          `${endpoint.origin}/empty.xml`,
+          `${endpoint.origin}/home.xml`,
+          `${endpoint.origin}/missing.xml`
+        ];
+        for (const feedUrl of badFeeds) {
+          await assert.rejects(
+            () => store.addSite({ title: "不会加入", url: "", feedUrl }),
+            (error) => error.message === NOT_ADDED
+          );
+        }
+        await assert.rejects(
+          () => store.addSite({
+            title: "首页也不该留下",
+            url: "https://paper.example/",
+            feedUrl: `${endpoint.origin}/empty.xml`
+          }),
+          (error) => error.message === NOT_ADDED
+        );
+        assert.equal((await store.listSites()).length, 0);
+        const raw = await fs.readFile(path.join(dir, "sites.json"), "utf8");
+        assert.equal(raw.includes("不会加入"), false);
+        assert.equal(raw.includes("首页也不该留下"), false);
+        assert.equal(raw.includes("verification"), false);
+      });
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  test("adding a website without a subscription does not fetch a feed", async () => {
+    await withTempDir("homepage-only-", async (dir) => {
+      const store = new SiteStore(dir);
+      const site = await store.addSite({
+        title: "只有首页",
+        url: "https://homepage-only.invalid/magazine",
+        feedUrl: ""
+      });
+      assert.equal(site.url, "https://homepage-only.invalid/magazine");
+      assert.equal(site.articleSources.some((source) => source.guessed === true), true);
+      assert.equal((await store.listSites()).length, 1);
+    });
+  });
+
+  test("the add-source form can submit only a subscription URL and shows the rejection", async () => {
+    const html = await fs.readFile(path.join(__dirname, "..", "src", "renderer", "index.html"), "utf8");
+    assert.match(html, /id="addSiteForm"/);
+    assert.match(html, /网站地址（可留空）/);
+    assert.match(html, /订阅地址（可只填此项）/);
+    assert.match(html, /只粘贴 RSS \/ Atom 订阅地址/);
+    assert.equal(/<input id="siteUrlInput"[^>]*required/.test(html), false);
+    assert.equal(/<input id="siteFeedInput"[^>]*required/.test(html), false);
+
+    const { JSDOM } = require("jsdom");
+    const dom = new JSDOM(`<!doctype html><body>
+      <input id="siteFolderInput">
+      <input id="siteTitleInput">
+      <input id="siteUrlInput">
+      <input id="siteFeedInput">
+    </body>`, { url: "file:///suiyue-feed-form.html", runScripts: "outside-only" });
+    const window = dom.window;
+    const calls = [];
+    const statuses = [];
+    window.ReaderUtils = {
+      compactTitle: (value) => value,
+      escapeHtml: (value) => String(value ?? ""),
+      faviconLabel: () => "纸",
+      hostFromUrl: (value) => value,
+      normalizeComparableUrl: (value) => value
+    };
+    window.readerApi = {
+      addSite: async (payload) => {
+        calls.push(payload);
+        if (payload.feedUrl.includes("broken")) {
+          throw new Error(`Error invoking remote method 'sites:add': ${NOT_ADDED}`);
+        }
+        return { id: "added" };
+      },
+      getSiteTree: async () => [],
+      listSiteCategories: async () => []
+    };
+    window.eval(await fs.readFile(path.join(__dirname, "..", "src", "renderer", "librarySourcesUi.js"), "utf8"));
+    window.LibrarySourcesUI.configure({ setStatus: (message) => statuses.push(message) });
+
+    const feedInput = window.document.getElementById("siteFeedInput");
+    const urlInput = window.document.getElementById("siteUrlInput");
+    feedInput.value = " https://paper.example/broken.xml ";
+    urlInput.value = "  ";
+    window.document.getElementById("siteTitleInput").value = "纸刊";
+    await window.LibrarySourcesUI.addSite({ preventDefault() {} });
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "");
+    assert.equal(calls[0].feedUrl, "https://paper.example/broken.xml");
+    assert.equal(calls[0].title, "纸刊");
+    assert.deepEqual(statuses, [NOT_ADDED]);
+    assert.equal(feedInput.value, " https://paper.example/broken.xml ");
+    assert.equal(window.document.getElementById("siteTitleInput").value, "纸刊");
+
+    feedInput.value = "https://paper.example/rss.xml";
+    urlInput.value = "";
+    await window.LibrarySourcesUI.addSite({ preventDefault() {} });
+    assert.equal(calls[1].url, "");
+    assert.equal(calls[1].feedUrl, "https://paper.example/rss.xml");
+    assert.equal(statuses.at(-1), ADDED);
+    assert.equal(feedInput.value, "");
+    assert.equal(urlInput.value, "");
+
+    feedInput.value = "https://paper.example/rss.xml";
+    urlInput.value = "https://paper.example/";
+    await window.LibrarySourcesUI.addSite({ preventDefault() {} });
+    assert.equal(calls[2].url, "https://paper.example/");
+    assert.equal(calls[2].feedUrl, "https://paper.example/rss.xml");
+    assert.equal(statuses.at(-1), "网站已添加到资料库。");
+    dom.window.close();
+  });
+};

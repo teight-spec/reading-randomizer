@@ -572,7 +572,7 @@
         <section class="management-section">
           <div class="management-heading">
             <strong>添加网站</strong>
-            <span>为资料库添加一个新的阅读来源。</span>
+            <span>填写网站地址，或只粘贴 RSS / Atom 订阅地址。</span>
           </div>
           <form id="addSiteForm" class="stack-form">
             <label for="siteFolderInput">分类</label>
@@ -580,10 +580,10 @@
             <datalist id="siteCategorySuggestions"></datalist>
             <label for="siteTitleInput">名称</label>
             <input id="siteTitleInput" placeholder="来源名称">
-            <label for="siteUrlInput">网站地址</label>
+            <label for="siteUrlInput">网站地址（可留空）</label>
             <input id="siteUrlInput" placeholder="https://example.com">
-            <label for="siteFeedInput">订阅地址（可选）</label>
-            <input id="siteFeedInput" placeholder="RSS / Atom 地址（可选）">
+            <label for="siteFeedInput">订阅地址（可只填此项）</label>
+            <input id="siteFeedInput" placeholder="https://example.com/rss.xml">
             <button type="submit">添加网站</button>
           </form>
         </section>

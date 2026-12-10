@@ -20,13 +20,19 @@ function normalizeHttpUrl(value, { label = "URL", allowCredentials = false } = {
 
 function validateSitePayload(value) {
   const payload = objectValue(value, "Site payload");
+  const feedUrl = payload.feedUrl
+    ? normalizeHttpUrl(payload.feedUrl, { label: "Feed URL" })
+    : "";
+  const urlText = boundedString(payload.url, { label: "Site URL", maxLength: MAX_URL_LENGTH });
+  const url = urlText ? normalizeHttpUrl(urlText, { label: "Site URL" }) : "";
+  if (!url && !feedUrl) {
+    throw new Error("请填写网站地址，或只粘贴一个订阅地址。");
+  }
   return {
     title: boundedString(payload.title, { label: "Site title", maxLength: 300 }),
-    url: normalizeHttpUrl(payload.url, { label: "Site URL" }),
+    url,
     folderPath: boundedString(payload.folderPath, { label: "Folder", maxLength: 300 }),
-    feedUrl: payload.feedUrl
-      ? normalizeHttpUrl(payload.feedUrl, { label: "Feed URL" })
-      : ""
+    feedUrl
   };
 }
 

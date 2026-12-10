@@ -401,18 +401,31 @@
     async addSite(event) {
       event.preventDefault();
       const els = getElements();
-      await window.readerApi.addSite({
-        folderPath: els.siteFolderInput.value,
-        title: els.siteTitleInput.value,
-        url: els.siteUrlInput.value,
-        feedUrl: els.siteFeedInput.value
-      });
+      const payload = {
+        folderPath: els.siteFolderInput.value.trim(),
+        title: els.siteTitleInput.value.trim(),
+        url: els.siteUrlInput.value.trim(),
+        feedUrl: els.siteFeedInput.value.trim()
+      };
+      try {
+        await window.readerApi.addSite(payload);
+      } catch (error) {
+        if (String(error?.message || "").includes("这个订阅地址解析不出文章，订阅没有添加。")) {
+          state.options.setStatus?.("这个订阅地址解析不出文章，订阅没有添加。");
+          return;
+        }
+        throw error;
+      }
       els.siteFolderInput.value = "";
       els.siteTitleInput.value = "";
       els.siteUrlInput.value = "";
       els.siteFeedInput.value = "";
       await this.refreshSites();
-      state.options.setStatus?.("网站已添加到资料库。");
+      state.options.setStatus?.(
+        payload.feedUrl && !payload.url
+          ? "订阅已添加。下一篇会从这些文章里挑一篇。"
+          : "网站已添加到资料库。"
+      );
     },
 
     async refreshBypassSources() {

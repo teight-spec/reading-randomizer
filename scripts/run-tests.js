@@ -1819,6 +1819,7 @@ require("./audit-fixes-tests")({ test, fs, path, assert, os });
 require("./studio-features-tests")({ test, fs, path, assert, os });
 require("./groq-translator-tests")({ test, fs, path, assert, os });
 require("./source-categories-tests")({ test, fs, path, assert, os });
+require("./feed-subscription-tests")({ test, fs, path, assert, os });
 
 (async () => {
   for (const item of tests) {

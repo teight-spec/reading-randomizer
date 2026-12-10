@@ -3,6 +3,9 @@ const path = require("node:path");
 const { listChromeBookmarkFolders, readChromeBookmarks } = require("./bookmarks");
 const { writeJsonAtomic } = require("./jsonFile");
 const { normalizeHttpUrl } = require("./inputValidation");
+const { readFeed } = require("./feedReader");
+const { normalizeArticle } = require("./candidateNormalizer");
+const { isHomepageUrl } = require("./candidateFilter");
 const { countUniqueAdditions } = require("../../renderer/onboardingSelection");
 const { loadSourcePacks } = require("./sourcePacks");
 
@@ -221,8 +224,18 @@ class SiteStore {
   }
 
   async addSite({ title, url, folderPath, feedUrl }) {
-    const normalized = normalizeUrl(url);
-    if (!normalized) throw new Error("Invalid URL");
+    const homepage = normalizeUrl(url);
+    const rawFeed = String(feedUrl ?? "").trim();
+    const feed = rawFeed ? normalizeUrl(rawFeed) : "";
+    if (rawFeed && !feed) throw new Error("Invalid URL");
+    if (!homepage && !feed) throw new Error("Invalid URL");
+    const normalized = homepage || feed;
+    if (feed) {
+      const articles = await usableSubscriptionArticles(feed, normalized);
+      if (!articles.length) {
+        throw new Error("这个订阅地址解析不出文章，订阅没有添加。");
+      }
+    }
     return this.mutate((data) => {
       const existing = data.sites.find((site) => normalizeUrl(site.url) === normalized);
       if (existing) return existing;
@@ -234,7 +247,9 @@ class SiteStore {
         domain: getDomain(normalized),
         folderPath: hasCustomFolder ? normalizeUserCategory(folderPath) : "综合阅读",
         categoryEditedByUser: hasCustomFolder,
-        articleSources: feedUrl ? [{ type: "feed", url: normalizeUrl(feedUrl), title: "Manual feed" }] : guessDefaultSources(normalized),
+        articleSources: feed
+          ? [{ type: "feed", url: feed, title: "订阅" }]
+          : guessDefaultSources(normalized),
         source: "manual",
         paused: false,
         createdAt: new Date().toISOString()
@@ -334,6 +349,19 @@ class SiteStore {
     this.operationPromise = operation.catch(() => {});
     return operation;
   }
+}
+
+async function usableSubscriptionArticles(feedUrl, siteUrl) {
+  let raw = [];
+  try {
+    raw = await readFeed(feedUrl);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((article) => normalizeArticle(siteUrl, { ...article, fromFeed: true }))
+    .filter((article) => article && article.url && !isHomepageUrl(siteUrl, article.url));
 }
 
 function normalizeUrl(url) {
