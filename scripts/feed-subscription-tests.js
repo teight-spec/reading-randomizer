@@ -8,6 +8,8 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
   const ADDED = "订阅已添加。下一篇会从这些文章里挑一篇。";
   const ATTACHED = "订阅已加到已有来源。下一篇会从这些文章里挑一篇。";
   const ALREADY = "这个订阅已经在资料库里。";
+  const WEBSITE_ADDED_FEED_KEPT = "网站已添加到资料库。这个订阅已经在别的来源上，没有再次挂上。";
+  const WEBSITE_KEPT_FEED_KEPT = "这个网站已经在资料库里，订阅没有再次挂上。";
 
   async function withTempDir(prefix, fn) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -315,22 +317,37 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
         assert.equal(duplicate.id, created.id);
         assert.equal(duplicate.url, homepage);
 
+        const fresh = await store.addSite({
+          title: "新站",
+          url: "https://fresh.example/journal",
+          feedUrl
+        });
+        assert.equal(fresh.subscriptionOutcome, "website-added-feed-kept");
+        assert.equal(fresh.url, "https://fresh.example/journal");
+        assert.equal(fresh.title, "新站");
+        assert.equal(fresh.articleSources.some((source) => source.url === feedUrl), false);
+        assert.notEqual(fresh.id, created.id);
+
         const other = await store.addSite({ title: "另一站", url: "https://other.example/" });
         const copied = await store.addSite({
-          url: "https://other.example/",
+          url: "https://other.example/#top",
           feedUrl: feedUrl
         });
-        assert.equal(copied.subscriptionOutcome, "already");
-        assert.equal(copied.id, created.id);
+        assert.equal(copied.subscriptionOutcome, "existing-feed-kept");
+        assert.equal(copied.id, other.id);
+        assert.equal(copied.url, "https://other.example/");
 
         const saved = JSON.parse(await fs.readFile(path.join(dir, "sites.json"), "utf8"));
-        assert.equal(saved.sites.length, 2);
+        assert.equal(saved.sites.length, 3);
         assert.equal(saved.sites.some((site) => site.url === feedUrl), false);
         const paper = saved.sites.find((site) => site.url === homepage);
+        const added = saved.sites.find((site) => site.id === fresh.id);
         const elsewhere = saved.sites.find((site) => site.id === other.id);
         assert.equal(paper.articleSources.filter((source) => source.url === feedUrl).length, 1);
+        assert.equal(added.articleSources.some((source) => source.url === feedUrl), false);
         assert.equal(elsewhere.articleSources.some((source) => source.url === feedUrl), false);
         assert.equal(paper.title, "纸刊");
+        assert.equal(added.title, "新站");
         assert.equal(JSON.stringify(saved).includes("subscriptionOutcome"), false);
       });
     } finally {
@@ -409,6 +426,8 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
           throw new Error(`Error invoking remote method 'sites:add': ${NOT_ADDED}`);
         }
         if (payload.feedUrl.includes("attach-me")) return { id: "existing", subscriptionOutcome: "attached" };
+        if (payload.feedUrl.includes("kept-new")) return { id: "fresh", subscriptionOutcome: "website-added-feed-kept" };
+        if (payload.feedUrl.includes("kept-existing")) return { id: "existing", subscriptionOutcome: "existing-feed-kept" };
         if (payload.feedUrl.includes("already-there")) return { id: "existing", subscriptionOutcome: "already" };
         return { id: "added", subscriptionOutcome: payload.url ? "website" : "added" };
       },
@@ -461,6 +480,17 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
     await window.LibrarySourcesUI.addSite({ preventDefault() {} });
     assert.equal(calls.at(-1).url, "");
     assert.equal(statuses.at(-1), ALREADY);
+
+    feedInput.value = "https://paper.example/kept-new.xml";
+    urlInput.value = "https://fresh.example/journal";
+    await window.LibrarySourcesUI.addSite({ preventDefault() {} });
+    assert.equal(statuses.at(-1), WEBSITE_ADDED_FEED_KEPT);
+    assert.equal(statuses.at(-1).includes("这个订阅已经在资料库里。"), false);
+
+    feedInput.value = "https://paper.example/kept-existing.xml";
+    urlInput.value = "https://other.example/";
+    await window.LibrarySourcesUI.addSite({ preventDefault() {} });
+    assert.equal(statuses.at(-1), WEBSITE_KEPT_FEED_KEPT);
     dom.window.close();
   });
 };

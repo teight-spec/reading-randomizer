@@ -232,8 +232,13 @@ class SiteStore {
     const normalized = homepage || feed;
     const stored = await readStoredSites(this.filePath);
     const holder = feed ? findSubscriptionHolder(stored, feed) : null;
-    if (holder) return presentSite(holder, "already");
-    if (feed) {
+    if (holder && !homepage) return presentSite(holder, "already");
+    if (holder && homepage) {
+      const same = stored.find((site) => normalizeUrl(site.url) === homepage);
+      if (same) {
+        return presentSite(same, siteHasSubscription(same, feed) ? "already" : "existing-feed-kept");
+      }
+    } else if (feed) {
       const articles = await usableSubscriptionArticles(feed, normalized);
       if (!articles.length) {
         throw new Error("这个订阅地址解析不出文章，订阅没有添加。");
@@ -241,8 +246,21 @@ class SiteStore {
     }
     return this.mutate((data) => {
       const currentHolder = feed ? findSubscriptionHolder(data.sites, feed) : null;
-      if (currentHolder) return presentSite(currentHolder, "already");
+      if (currentHolder && !homepage) return presentSite(currentHolder, "already");
       const existing = data.sites.find((site) => normalizeUrl(site.url) === normalized);
+      if (currentHolder && homepage) {
+        if (existing) {
+          return presentSite(existing, siteHasSubscription(existing, feed) ? "already" : "existing-feed-kept");
+        }
+        const site = buildManualSite({
+          title,
+          folderPath,
+          url: homepage,
+          articleSources: sourcesExcept(guessDefaultSources(homepage), feed)
+        });
+        data.sites.push(site);
+        return presentSite(site, "website-added-feed-kept");
+      }
       if (existing) {
         if (feed) {
           existing.articleSources = [
@@ -253,21 +271,14 @@ class SiteStore {
         }
         return presentSite(existing, "website");
       }
-      const hasCustomFolder = Boolean(String(folderPath || "").trim());
-      const site = {
-        id: stableSiteId(normalized),
-        title: title?.trim() || getDomain(normalized),
+      const site = buildManualSite({
+        title,
+        folderPath,
         url: normalized,
-        domain: getDomain(normalized),
-        folderPath: hasCustomFolder ? normalizeUserCategory(folderPath) : "综合阅读",
-        categoryEditedByUser: hasCustomFolder,
         articleSources: feed
           ? [{ type: "feed", url: feed, title: "订阅" }]
-          : guessDefaultSources(normalized),
-        source: "manual",
-        paused: false,
-        createdAt: new Date().toISOString()
-      };
+          : guessDefaultSources(normalized)
+      });
       data.sites.push(site);
       return presentSite(site, feed ? "added" : "website");
     });
@@ -381,6 +392,26 @@ function siteHasSubscription(site, feedUrl) {
 
 function findSubscriptionHolder(sites, feedUrl) {
   return sites.find((site) => siteHasSubscription(site, feedUrl)) || null;
+}
+
+function sourcesExcept(sources, feedUrl) {
+  return sources.filter((source) => normalizeUrl(source.url) !== feedUrl);
+}
+
+function buildManualSite({ title, folderPath, url, articleSources }) {
+  const hasCustomFolder = Boolean(String(folderPath || "").trim());
+  return {
+    id: stableSiteId(url),
+    title: title?.trim() || getDomain(url),
+    url,
+    domain: getDomain(url),
+    folderPath: hasCustomFolder ? normalizeUserCategory(folderPath) : "综合阅读",
+    categoryEditedByUser: hasCustomFolder,
+    articleSources,
+    source: "manual",
+    paused: false,
+    createdAt: new Date().toISOString()
+  };
 }
 
 function presentSite(site, subscriptionOutcome) {

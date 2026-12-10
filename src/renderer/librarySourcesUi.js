@@ -31,6 +31,10 @@
 
   function subscriptionStatus(payload, result) {
     const outcome = result?.subscriptionOutcome;
+    if (outcome === "website-added-feed-kept") {
+      return "网站已添加到资料库。这个订阅已经在别的来源上，没有再次挂上。";
+    }
+    if (outcome === "existing-feed-kept") return "这个网站已经在资料库里，订阅没有再次挂上。";
     if (outcome === "already") return "这个订阅已经在资料库里。";
     if (outcome === "attached") return "订阅已加到已有来源。下一篇会从这些文章里挑一篇。";
     if (outcome === "added" && payload.feedUrl && !payload.url) {
