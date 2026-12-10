@@ -230,6 +230,10 @@ class SiteStore {
     if (rawFeed && !feed) throw new Error("Invalid URL");
     if (!homepage && !feed) throw new Error("Invalid URL");
     const normalized = homepage || feed;
+    const known = (await readStoredSites(this.filePath)).find((site) => normalizeUrl(site.url) === normalized);
+    if (feed && known && siteHasSubscription(known, feed)) {
+      return presentSite(known, "already");
+    }
     if (feed) {
       const articles = await usableSubscriptionArticles(feed, normalized);
       if (!articles.length) {
@@ -238,7 +242,16 @@ class SiteStore {
     }
     return this.mutate((data) => {
       const existing = data.sites.find((site) => normalizeUrl(site.url) === normalized);
-      if (existing) return existing;
+      if (existing) {
+        if (feed && !siteHasSubscription(existing, feed)) {
+          existing.articleSources = [
+            ...(existing.articleSources || []),
+            { type: "feed", url: feed, title: "订阅" }
+          ];
+          return presentSite(existing, "attached");
+        }
+        return presentSite(existing, feed ? "already" : "website");
+      }
       const hasCustomFolder = Boolean(String(folderPath || "").trim());
       const site = {
         id: stableSiteId(normalized),
@@ -255,7 +268,7 @@ class SiteStore {
         createdAt: new Date().toISOString()
       };
       data.sites.push(site);
-      return site;
+      return presentSite(site, feed ? "added" : "website");
     });
   }
 
@@ -349,6 +362,28 @@ class SiteStore {
     this.operationPromise = operation.catch(() => {});
     return operation;
   }
+}
+
+async function readStoredSites(filePath) {
+  try {
+    const data = JSON.parse(await fs.readFile(filePath, "utf8"));
+    return Array.isArray(data.sites) ? data.sites : [];
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+function siteHasSubscription(site, feedUrl) {
+  return (site.articleSources || []).some((source) => normalizeUrl(source.url) === feedUrl);
+}
+
+function presentSite(site, subscriptionOutcome) {
+  return {
+    ...site,
+    articleSources: site.articleSources,
+    subscriptionOutcome
+  };
 }
 
 async function usableSubscriptionArticles(feedUrl, siteUrl) {

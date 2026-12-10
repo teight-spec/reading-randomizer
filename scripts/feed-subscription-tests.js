@@ -6,6 +6,8 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
 
   const NOT_ADDED = "这个订阅地址解析不出文章，订阅没有添加。";
   const ADDED = "订阅已添加。下一篇会从这些文章里挑一篇。";
+  const ATTACHED = "订阅已加到已有来源。下一篇会从这些文章里挑一篇。";
+  const ALREADY = "这个订阅已经在资料库里。";
 
   async function withTempDir(prefix, fn) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -80,6 +82,7 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
           feedUrl
         });
         assert.equal(site.url, feedUrl);
+        assert.equal(site.subscriptionOutcome, "added");
         assert.equal(site.title, "纸刊");
         assert.equal(site.folderPath, "文学板块");
         assert.deepEqual(site.articleSources, [{ type: "feed", url: feedUrl, title: "订阅" }]);
@@ -203,6 +206,112 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
     }
   });
 
+  test("the same normalized address attaches a new feed once and reports a duplicate", async () => {
+    const endpoint = await listen((req, res) => {
+      if (new URL(req.url, "http://127.0.0.1").pathname === "/rss.xml") {
+        const items = ["alpha-story", "beta-story", "gamma-story", "delta-story", "epsilon-story"]
+          .map((slug) => storyItem(endpoint.origin, slug))
+          .join("");
+        res.writeHead(200, { "Content-Type": "application/rss+xml" });
+        res.end(`<?xml version="1.0"?><rss version="2.0"><channel>${items}</channel></rss>`);
+        return;
+      }
+      res.writeHead(404);
+      res.end("missing");
+    });
+    try {
+      await withTempDir("feed-same-address-", async (dir) => {
+        const store = new SiteStore(dir);
+        const homepage = "https://paper.example/magazine";
+        const feedUrl = `${endpoint.origin}/rss.xml`;
+        const created = await store.addSite({ title: "纸刊", url: homepage });
+        assert.equal(created.subscriptionOutcome, "website");
+        assert.equal(created.articleSources.some((source) => source.url === feedUrl), false);
+
+        const attached = await store.addSite({
+          title: "另一名字",
+          url: "https://paper.example/magazine#issue",
+          feedUrl: feedUrl
+        });
+        assert.equal(attached.subscriptionOutcome, "attached");
+        assert.equal(attached.id, created.id);
+        assert.equal(attached.url, homepage);
+        assert.equal(attached.articleSources.filter((source) => source.url === feedUrl).length, 1);
+        assert.deepEqual(
+          attached.articleSources.find((source) => source.url === feedUrl),
+          { type: "feed", url: feedUrl, title: "订阅" }
+        );
+
+        const candidates = await new ArticlePipeline().getCandidates(attached, {
+          limit: 8,
+          timeoutMs: 8000,
+          enabledStages: ["feed-sitemap"]
+        });
+        assert.equal(candidates.some((article) => article.url === `${endpoint.origin}/posts/alpha-story`), true);
+
+        const again = await store.addSite({
+          url: "HTTPS://paper.example/magazine",
+          feedUrl: `${feedUrl}#latest`
+        });
+        assert.equal(again.subscriptionOutcome, "already");
+        assert.equal(again.id, created.id);
+        const saved = JSON.parse(await fs.readFile(path.join(dir, "sites.json"), "utf8"));
+        assert.equal(saved.sites.length, 1);
+        assert.equal(saved.sites[0].articleSources.filter((source) => source.url === feedUrl).length, 1);
+        assert.equal(JSON.stringify(saved).includes("subscriptionOutcome"), false);
+        assert.equal(saved.sites[0].title, "纸刊");
+      });
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  test("adding the same feed-only subscription again does not create a second source", async () => {
+    const endpoint = await listen((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/rss+xml" });
+      res.end(`<?xml version="1.0"?><rss version="2.0"><channel><item><title>Only Story</title><link>${endpoint.origin}/posts/only-story</link><pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate></item><item><title>Second Story</title><link>${endpoint.origin}/posts/second-story</link><pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate></item><item><title>Third Story</title><link>${endpoint.origin}/posts/third-story</link><pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate></item><item><title>Fourth Story</title><link>${endpoint.origin}/posts/fourth-story</link><pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate></item><item><title>Fifth Story</title><link>${endpoint.origin}/posts/fifth-story</link><pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>`);
+    });
+    try {
+      await withTempDir("feed-only-duplicate-", async (dir) => {
+        const store = new SiteStore(dir);
+        const feedUrl = `${endpoint.origin}/rss.xml`;
+        const first = await store.addSite({ title: "纸刊", url: "", feedUrl });
+        assert.equal(first.subscriptionOutcome, "added");
+        const second = await store.addSite({ url: "", feedUrl: `${feedUrl}#again` });
+        assert.equal(second.subscriptionOutcome, "already");
+        assert.equal(second.id, first.id);
+        assert.equal((await store.listSites()).length, 1);
+        assert.equal(second.articleSources.filter((source) => source.url === feedUrl).length, 1);
+      });
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  test("a bad subscription is not attached to an existing same-address source", async () => {
+    const endpoint = await listen((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<html><body>Not a feed</body></html>");
+    });
+    try {
+      await withTempDir("feed-existing-reject-", async (dir) => {
+        const store = new SiteStore(dir);
+        const created = await store.addSite({ title: "纸刊", url: "https://paper.example/magazine" });
+        const before = JSON.parse(await fs.readFile(path.join(dir, "sites.json"), "utf8"));
+        await assert.rejects(
+          () => store.addSite({ url: "https://paper.example/magazine", feedUrl: `${endpoint.origin}/page` }),
+          (error) => error.message === NOT_ADDED
+        );
+        const after = JSON.parse(await fs.readFile(path.join(dir, "sites.json"), "utf8"));
+        assert.equal(after.sites.length, 1);
+        assert.equal(after.sites[0].id, created.id);
+        assert.equal(JSON.stringify(after.sites[0].articleSources), JSON.stringify(before.sites[0].articleSources));
+      });
+    } finally {
+      await endpoint.close();
+    }
+  });
+
   test("adding a website without a subscription does not fetch a feed", async () => {
     await withTempDir("homepage-only-", async (dir) => {
       const store = new SiteStore(dir);
@@ -249,7 +358,9 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
         if (payload.feedUrl.includes("broken")) {
           throw new Error(`Error invoking remote method 'sites:add': ${NOT_ADDED}`);
         }
-        return { id: "added" };
+        if (payload.feedUrl.includes("attach-me")) return { id: "existing", subscriptionOutcome: "attached" };
+        if (payload.feedUrl.includes("already-there")) return { id: "existing", subscriptionOutcome: "already" };
+        return { id: "added", subscriptionOutcome: payload.url ? "website" : "added" };
       },
       getSiteTree: async () => [],
       listSiteCategories: async () => []
@@ -287,6 +398,18 @@ module.exports = function registerFeedSubscriptionTests({ test, fs, path, assert
     assert.equal(calls[2].url, "https://paper.example/");
     assert.equal(calls[2].feedUrl, "https://paper.example/rss.xml");
     assert.equal(statuses.at(-1), "网站已添加到资料库。");
+
+    feedInput.value = "https://paper.example/attach-me.xml";
+    urlInput.value = "";
+    await window.LibrarySourcesUI.addSite({ preventDefault() {} });
+    assert.equal(statuses.at(-1), ATTACHED);
+    assert.equal(statuses.includes(ADDED), true);
+    assert.equal(statuses.at(-1) === ADDED, false);
+
+    feedInput.value = "https://paper.example/already-there.xml";
+    urlInput.value = "https://paper.example/";
+    await window.LibrarySourcesUI.addSite({ preventDefault() {} });
+    assert.equal(statuses.at(-1), ALREADY);
     dom.window.close();
   });
 };

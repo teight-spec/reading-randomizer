@@ -29,6 +29,16 @@
     searchTimer: null
   };
 
+  function subscriptionStatus(payload, result) {
+    const outcome = result?.subscriptionOutcome;
+    if (outcome === "already") return "这个订阅已经在资料库里。";
+    if (outcome === "attached") return "订阅已加到已有来源。下一篇会从这些文章里挑一篇。";
+    if (outcome === "added" && payload.feedUrl && !payload.url) {
+      return "订阅已添加。下一篇会从这些文章里挑一篇。";
+    }
+    return "网站已添加到资料库。";
+  }
+
   function cssEscape(value) {
     if (window.CSS?.escape) return window.CSS.escape(value);
     return String(value).replace(/["\\]/g, "\\$&");
@@ -407,8 +417,9 @@
         url: els.siteUrlInput.value.trim(),
         feedUrl: els.siteFeedInput.value.trim()
       };
+      let result;
       try {
-        await window.readerApi.addSite(payload);
+        result = await window.readerApi.addSite(payload);
       } catch (error) {
         if (String(error?.message || "").includes("这个订阅地址解析不出文章，订阅没有添加。")) {
           state.options.setStatus?.("这个订阅地址解析不出文章，订阅没有添加。");
@@ -421,11 +432,7 @@
       els.siteUrlInput.value = "";
       els.siteFeedInput.value = "";
       await this.refreshSites();
-      state.options.setStatus?.(
-        payload.feedUrl && !payload.url
-          ? "订阅已添加。下一篇会从这些文章里挑一篇。"
-          : "网站已添加到资料库。"
-      );
+      state.options.setStatus?.(subscriptionStatus(payload, result));
     },
 
     async refreshBypassSources() {
