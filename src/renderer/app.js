@@ -444,6 +444,7 @@ async function boot() {
       elements.todayButton?.classList.toggle("active", !isQueued);
       window.ReaderProgressTracker?.recordInteraction();
     },
+    onOpenAiSettings: (opener) => openDrawer("ai", opener),
     setStatus: showToast
   });
   window.InsightsUI?.configure?.({
@@ -662,8 +663,8 @@ function handleDocumentClick(event) {
   if (button === elements.todayButton) { runAction("reading:today", returnToToday); return; }
   if (button === elements.libraryButton) { runAction("library:open", () => window.LibrarySourcesUI?.open?.()); return; }
   if (button === elements.closeLibraryButton) { showReader(); return; }
-  if (button.id === "readerLayoutButton") { openDrawer("sources", button); return; }
-  if (button === elements.libraryManageButton) { openDrawer("sources", button); return; }
+  if (button.id === "readerLayoutButton") { openDrawer("sources", button, { expandSources: false }); return; }
+  if (button === elements.libraryManageButton) { openDrawer("sources", button, { expandSources: true }); return; }
   if (button === elements.knowledgeButton) { runAction("knowledge:toggle", toggleKnowledgeView); return; }
   if (button === elements.shelfButton) { runAction("shelf:open", () => window.ShelfUI?.open?.()); return; }
   if (button === elements.closeShelfButton) { runAction("reading:today", returnToToday); return; }
@@ -1447,7 +1448,7 @@ function applyReaderSettings() {
   if (lineWidth) lineWidth.textContent = `${state.readerWidth}`;
 }
 
-function openDrawer(panelName, opener) {
+function openDrawer(panelName, opener, options = {}) {
   if (!elements.drawer.open) {
     state.drawerOpener = opener || document.activeElement;
     forceCloseQuickTranslate();
@@ -1458,9 +1459,14 @@ function openDrawer(panelName, opener) {
   const back = document.getElementById("settingsBackButton");
   if (back) back.hidden = panelName !== "ai";
 
+  const sourceDetails = document.getElementById("sourceManagementDetails");
+  if (sourceDetails && panelName === "sources" && typeof options.expandSources === "boolean") {
+    sourceDetails.open = options.expandSources;
+  }
+
   const titleMap = {
     ai: "隐私与 AI",
-    sources: "设置"
+    sources: options.expandSources ? "管理阅读来源" : "设置"
   };
   elements.drawerTitle.textContent = titleMap[panelName] || "设置";
   elements.drawer.scrollTop = 0;
@@ -1541,15 +1547,19 @@ async function handleSelectionTranslation() {
   }
 }
 
+function isFallbackTranslationProvider(provider) {
+  return ["google-translate", "mymemory", "libretranslate", "deepl"].includes(String(provider || ""));
+}
+
 function formatTranslationProviderLabel(result) {
   if (!result) return "";
   const provider = String(result.provider || "");
   if (provider === "groq") {
-    return result.model ? `Groq · ${result.model}` : "Groq 翻译";
+    return result.model ? `Groq AI 精译 · ${result.model}` : "Groq AI 精译";
   }
-  if (provider === "google-translate") return "Google 翻译";
-  if (provider === "mymemory") return "MyMemory 翻译";
-  if (provider === "deepl") return "DeepL 翻译";
+  if (provider === "google-translate") return result.fallback ? "Google 免费翻译（回退）" : "Google 免费翻译";
+  if (provider === "mymemory") return "MyMemory 免费翻译（回退）";
+  if (provider === "deepl") return "DeepL 翻译（回退）";
   if (provider === "libretranslate") return "LibreTranslate";
   if (provider === "local-stub") return "本地测试翻译";
   return provider;
@@ -1584,13 +1594,17 @@ function renderQuickTranslateMeta(options) {
   }
   if (options.result) {
     const label = formatTranslationProviderLabel(options.result);
-    const parts = [label, options.result.cached ? "来自缓存" : ""].filter(Boolean);
+    const parts = [label, options.result.cached ? "本地缓存" : ""].filter(Boolean);
     if (!parts.length) {
       elements.quickTranslateMeta.classList.add("hidden");
       elements.quickTranslateMeta.innerHTML = "";
       return;
     }
-    elements.quickTranslateMeta.innerHTML = `<span>${escapeHtml(parts.join(" · "))}</span>`;
+    const showUpgradeHint = isFallbackTranslationProvider(options.result.provider);
+    elements.quickTranslateMeta.innerHTML = `
+      <span>${escapeHtml(parts.join(" · "))}</span>
+      ${showUpgradeHint ? '<button type="button" class="ghost quick-meta-btn" data-quick-translate-action="open-settings">启用 AI 精译</button>' : ""}
+    `;
     elements.quickTranslateMeta.classList.remove("hidden");
   }
 }

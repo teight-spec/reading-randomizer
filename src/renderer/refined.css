@@ -1798,6 +1798,10 @@ pre {
   font-weight: 650;
 }
 
+.analysis-pending-actions {
+  margin-top: 8px;
+}
+
 .reading-anchor-highlight {
   border-radius: 4px;
   background: color-mix(in srgb, var(--accent) 12%, transparent);

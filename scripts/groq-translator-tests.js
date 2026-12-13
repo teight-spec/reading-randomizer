@@ -160,4 +160,26 @@ module.exports = function registerGroqTranslatorTests({ test, fs, path, assert, 
       (error) => error.code === "GROQ_BUDGET_EXCEEDED" && error.message === BUDGET_EXCEEDED_MESSAGE
     );
   });
+
+  test("Translator linear fallback chain marks fallback provenance and settings drawer folds source forms progressively", async () => {
+    const notConfigured = new Error("Groq not configured");
+    notConfigured.code = "GROQ_NOT_CONFIGURED";
+    const translator = new Translator({
+      groqTranslator: { translate: async () => { throw notConfigured; } }
+    });
+    translator.translateChunks = async () => "谷歌回退译文";
+    const result = await translator.translate({ text: "Fallback check", direction: "zh" });
+    assert.equal(result.translatedText, "谷歌回退译文");
+    assert.equal(result.provider, "google-translate");
+    assert.equal(result.fallback, true);
+    assert.equal(result.cached, false);
+
+    const second = await translator.translate({ text: "Fallback check", direction: "zh" });
+    assert.equal(second.cached, true);
+    assert.equal(second.fallback, true);
+
+    const html = await fs.readFile(path.join(__dirname, "..", "src", "renderer", "index.html"), "utf8");
+    assert.match(html, /<details id="sourceManagementDetails"/);
+    assert.match(html, /添加网站与导入书签/);
+  });
 };
