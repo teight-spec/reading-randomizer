@@ -35,6 +35,84 @@ class Translator {
     }
   }
 
+  async cacheAndPersist(cacheKey, result) {
+    this.writeCache(cacheKey, result);
+    await this.persist(cacheKey, result);
+    return result;
+  }
+
+  buildProviderChain({ text, source, target }) {
+    const chain = [];
+    const hadGroq = Boolean(this.groqTranslator);
+
+    if (this.groqTranslator) {
+      chain.push({
+        name: "groq",
+        rethrowCodes: ["GROQ_CONSENT_REQUIRED", "GROQ_BUDGET_EXCEEDED"],
+        run: async () => {
+          const groqResult = await this.groqTranslator.translate({ text, target });
+          return {
+            translatedText: groqResult.translatedText,
+            provider: "groq",
+            cached: false,
+            model: groqResult.model,
+            promptVersion: groqResult.promptVersion
+          };
+        }
+      });
+    }
+
+    if (process.env.LIBRETRANSLATE_URL) {
+      chain.push({
+        name: "libretranslate",
+        label: "Google",
+        run: async () => ({
+          translatedText: await translateWithLibreTranslate(text, source, target),
+          provider: "libretranslate",
+          cached: false,
+          ...(hadGroq ? { fallback: true } : {})
+        })
+      });
+    } else {
+      chain.push({
+        name: "google-translate",
+        label: "Google",
+        run: async () => ({
+          translatedText: await this.translateChunks(text, source, target),
+          provider: "google-translate",
+          cached: false,
+          ...(hadGroq ? { fallback: true } : {})
+        })
+      });
+    }
+
+    chain.push({
+      name: "mymemory",
+      label: "MyMemory",
+      run: async () => ({
+        translatedText: await translateWithRetry(() => translateWithMyMemory(text, source, target)),
+        provider: "mymemory",
+        cached: false,
+        fallback: true
+      })
+    });
+
+    if (process.env.DEEPL_API_KEY) {
+      chain.push({
+        name: "deepl",
+        label: "DeepL",
+        run: async () => ({
+          translatedText: await translateWithDeepL(text, target),
+          provider: "deepl",
+          cached: false,
+          fallback: true
+        })
+      });
+    }
+
+    return chain;
+  }
+
   async translate({ text, direction, articleId, selectionKey }) {
     const trimmed = (text || "").trim();
     if (!trimmed) {
@@ -63,94 +141,23 @@ class Translator {
       };
     }
 
-    if (this.groqTranslator) {
+    const failures = new Map();
+    const chain = this.buildProviderChain({ text: trimmed, source, target });
+    for (const candidate of chain) {
       try {
-        const groqResult = await this.groqTranslator.translate({ text: trimmed, target });
-        const result = {
-          translatedText: groqResult.translatedText,
-          provider: "groq",
-          cached: false,
-          model: groqResult.model,
-          promptVersion: groqResult.promptVersion
-        };
-        this.writeCache(cacheKey, result);
-        await this.persist(cacheKey, result);
-        return result;
+        const result = await candidate.run();
+        return this.cacheAndPersist(cacheKey, result);
       } catch (error) {
-        if (error?.code === "GROQ_CONSENT_REQUIRED" || error?.code === "GROQ_BUDGET_EXCEEDED") {
+        if (candidate.rethrowCodes?.includes(error?.code)) {
           throw error;
         }
-        // GROQ_NOT_CONFIGURED or a Groq outage: fall through to non-Groq providers.
-      }
-    }
-
-    try {
-      if (process.env.LIBRETRANSLATE_URL) {
-        const translatedText = await translateWithLibreTranslate(trimmed, source, target);
-        const result = {
-          translatedText,
-          provider: "libretranslate",
-          cached: false
-        };
-        this.writeCache(cacheKey, result);
-        await this.persist(cacheKey, result);
-        return result;
-      }
-
-      const translatedText = await this.translateChunks(trimmed, source, target);
-      const result = {
-        translatedText,
-        provider: "google-translate",
-        cached: false
-      };
-      this.writeCache(cacheKey, result);
-      await this.persist(cacheKey, result);
-      return result;
-    } catch (error) {
-      let myMemoryError = null;
-      try {
-        const translatedText = await translateWithRetry(() => translateWithMyMemory(trimmed, source, target));
-        const result = {
-          translatedText,
-          provider: "mymemory",
-          cached: false
-        };
-        this.writeCache(cacheKey, result);
-        await this.persist(cacheKey, result);
-        return result;
-      } catch (error) {
-        myMemoryError = error;
-        // Continue to optional DeepL fallback.
-      }
-
-      if (process.env.DEEPL_API_KEY) {
-        try {
-          const translatedText = await translateWithDeepL(trimmed, target);
-          const result = {
-            translatedText,
-            provider: "deepl",
-            cached: false
-          };
-          this.writeCache(cacheKey, result);
-          await this.persist(cacheKey, result);
-          return result;
-        } catch (deeplError) {
-          return {
-            translatedText: `Translation unavailable. Google: ${error.message}; DeepL: ${deeplError.message}`,
-            provider: "google-translate+deepl",
-            cached: false,
-            error: deeplError.message
-          };
+        if (candidate.label) {
+          failures.set(candidate.label, error);
         }
       }
-
-      return {
-        translatedText: `Translation unavailable. Google: ${error.message}${myMemoryError ? `; MyMemory: ${myMemoryError.message}` : ""}.`,
-        provider: "google-translate",
-        cached: false,
-        error: error.message
-      };
     }
+
+    return formatTranslationUnavailable(failures);
   }
 
   writeCache(key, value) {
@@ -401,6 +408,29 @@ function makeTranslationKey({ articleId = "global", selectionKey = "", source, t
 
 function hashTranslationKey(material) {
   return crypto.createHash("sha256").update(material).digest("hex");
+}
+
+function formatTranslationUnavailable(failures) {
+  const googleError = failures.get("Google");
+  const myMemoryError = failures.get("MyMemory");
+  const deeplError = failures.get("DeepL");
+  const primaryMessage = googleError?.message || "unavailable";
+
+  if (deeplError) {
+    return {
+      translatedText: `Translation unavailable. Google: ${primaryMessage}; DeepL: ${deeplError.message}`,
+      provider: "google-translate+deepl",
+      cached: false,
+      error: deeplError.message
+    };
+  }
+
+  return {
+    translatedText: `Translation unavailable. Google: ${primaryMessage}${myMemoryError ? `; MyMemory: ${myMemoryError.message}` : ""}.`,
+    provider: "google-translate",
+    cached: false,
+    error: primaryMessage
+  };
 }
 
 module.exports = {

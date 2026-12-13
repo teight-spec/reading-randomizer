@@ -197,6 +197,10 @@
       if(!button || !a) return;
       const epoch=state.selectionEpoch;
       if (button.dataset.knowledgeAction === "source" && a.originalUrl) return window.readerApi.openExternalArticle(a.originalUrl);
+      if (button.dataset.knowledgeAction === "configure-ai") {
+        state.options?.onOpenAiSettings?.(button);
+        return;
+      }
       if (a.knowledgeStatus === "local_only") {
         const action = button.dataset.knowledgeAction;
         const confirmation = this.elements.detail.querySelector("[data-local-remove-confirmation]");
@@ -383,7 +387,7 @@
           <p>${escapeHtml(article.whyItMatters)}</p>
         </section>
         ${article.entities.length ? `<section class="knowledge-detail-section"><h3>涉及对象</h3><p>${article.entities.map(escapeHtml).join(" · ")}</p></section>` : ""}
-      ` : `<div class="analysis-pending"><strong>${escapeHtml(article.contentLabel || statusLabel(article.knowledgeStatus))}</strong><span>${article.offlineReadable ? "本地正文已保存，无需等待分析即可阅读。" : "正文未保存。进度和原文入口仍保留，但不能离线阅读。"}</span></div>`}
+      ` : renderPendingAnalysisCard(article)}
       <form id="knowledgeMetadataForm" class="knowledge-metadata-form" data-article-id="${article.id}">
         <label>分类
           <select name="categorySlug">
@@ -406,6 +410,33 @@
           </div>
         </div>
       </div>` : ""}
+    `;
+  }
+
+  function renderPendingAnalysisCard(article) {
+    const heading = escapeHtml(article.contentLabel || statusLabel(article.knowledgeStatus));
+    if (!article.offlineReadable) {
+      return `<div class="analysis-pending"><strong>${heading}</strong><span>正文未保存。进度和原文入口仍保留，但不能离线阅读。</span></div>`;
+    }
+    if (article.knowledgeStatus === "analysis_failed") {
+      return `
+        <div class="analysis-pending">
+          <strong>${heading}</strong>
+          <span>本地正文已保存，可随时离线阅读；上次 AI 摘要未完成，可点击上方“重新分析”或检查 Groq 密钥配置。</span>
+          <div class="analysis-pending-actions">
+            <button type="button" class="ghost" data-knowledge-action="configure-ai">检查 AI 配置…</button>
+          </div>
+        </div>
+      `;
+    }
+    return `
+      <div class="analysis-pending">
+        <strong>${heading}</strong>
+        <span>本地正文已保存，无需等待分析即可阅读；配置 Groq 密钥后将自动生成核心主旨与观点摘要。</span>
+        <div class="analysis-pending-actions">
+          <button type="button" class="ghost" data-knowledge-action="configure-ai">配置 AI 摘要…</button>
+        </div>
+      </div>
     `;
   }
 

@@ -582,35 +582,40 @@
           <button id="aiSettingsButton" class="ghost" type="button">隐私、翻译与 AI</button>
         </div>
 
-        <section class="management-section">
-          <div class="management-heading">
-            <strong>导入书签</strong>
-            <span>重新选择要导入的 Chrome 书签文件夹。</span>
-          </div>
-          <button id="importChromeButton" class="import-button" type="button">导入书签</button>
-        </section>
+        <details id="sourceManagementDetails" class="advanced-settings source-management-details">
+          <summary>添加网站与导入书签</summary>
+          <div class="advanced-settings-body">
+            <section class="management-section">
+              <div class="management-heading">
+                <strong>导入书签</strong>
+                <span>重新选择要导入的 Chrome 书签文件夹。</span>
+              </div>
+              <button id="importChromeButton" class="import-button" type="button">导入书签</button>
+            </section>
 
-        <section class="management-section">
-          <div class="management-heading">
-            <strong>添加网站</strong>
-            <span>填写网站地址，或只粘贴 RSS / Atom 订阅地址。</span>
+            <section class="management-section">
+              <div class="management-heading">
+                <strong>添加网站</strong>
+                <span>填写网站地址，或只粘贴 RSS / Atom 订阅地址。</span>
+              </div>
+              <form id="addSiteForm" class="stack-form">
+                <label for="siteFolderInput">分类</label>
+                <input id="siteFolderInput" list="siteCategorySuggestions" placeholder="分类，例如：文学板块">
+                <datalist id="siteCategorySuggestions"></datalist>
+                <label for="siteTitleInput">名称</label>
+                <input id="siteTitleInput" placeholder="来源名称">
+                <label for="siteUrlInput">网站地址（可留空）</label>
+                <input id="siteUrlInput" placeholder="https://example.com">
+                <label for="siteFeedInput">订阅地址（可只填此项）</label>
+                <input id="siteFeedInput" placeholder="https://example.com/rss.xml">
+                <button type="submit">添加网站</button>
+              </form>
+            </section>
           </div>
-          <form id="addSiteForm" class="stack-form">
-            <label for="siteFolderInput">分类</label>
-            <input id="siteFolderInput" list="siteCategorySuggestions" placeholder="分类，例如：文学板块">
-            <datalist id="siteCategorySuggestions"></datalist>
-            <label for="siteTitleInput">名称</label>
-            <input id="siteTitleInput" placeholder="来源名称">
-            <label for="siteUrlInput">网站地址（可留空）</label>
-            <input id="siteUrlInput" placeholder="https://example.com">
-            <label for="siteFeedInput">订阅地址（可只填此项）</label>
-            <input id="siteFeedInput" placeholder="https://example.com/rss.xml">
-            <button type="submit">添加网站</button>
-          </form>
-        </section>
+        </details>
 
         <details id="advancedSettings" class="advanced-settings">
-          <summary>高级</summary>
+          <summary>高级（镜像来源与缓存）</summary>
           <div class="advanced-settings-body">
             <section class="management-section">
               <div class="management-heading">

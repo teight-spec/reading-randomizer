@@ -96,32 +96,36 @@ class ReadingLoopService {
     return this.pickAndInvite(state, { inviteKind: "opening" });
   }
 
+  async _recoverSkipFromEndedSession(current) {
+    const exclude = excludedUrls(current, Date.now());
+    const picked = await this.pickNext(exclude);
+    if (!isReadablePickup(picked)) {
+      await this.log("skip_replace_failed", {
+        skippedUrl: null,
+        readerError: picked?.readerError || null
+      });
+      return this.wrap("skipFailed", await this.withConfiguredSources(picked), current, { keptCurrent: false });
+    }
+    let assigned;
+    await this.store.mutate((latest) => {
+      const reopened = startOpen(latest, Date.now()).state;
+      assigned = assignCurrent(reopened, this.metaFromPayload(picked), {
+        via: "replace",
+        enteredBody: true
+      });
+      return { state: assigned };
+    });
+    await this.markCurrentOpened(picked);
+    await this.log("skip_replace", { articleUrl: picked.article.url, recoveredFromEnded: true });
+    return this.wrap("replace", await this.withConfiguredSources(picked), assigned);
+  }
+
   async skip() {
     const current = await this.store.load();
     const preview = recordSkip(current, Date.now());
     if (preview.decision === "noop") {
       if (current.session?.ended && !isUnfinished(current)) {
-        const exclude = excludedUrls(current, Date.now());
-        const picked = await this.pickNext(exclude);
-        if (!isReadablePickup(picked)) {
-          await this.log("skip_replace_failed", {
-            skippedUrl: null,
-            readerError: picked?.readerError || null
-          });
-          return this.wrap("skipFailed", await this.withConfiguredSources(picked), current, { keptCurrent: false });
-        }
-        let assigned;
-        await this.store.mutate((latest) => {
-          const reopened = startOpen(latest, Date.now()).state;
-          assigned = assignCurrent(reopened, this.metaFromPayload(picked), {
-            via: "replace",
-            enteredBody: true
-          });
-          return { state: assigned };
-        });
-        await this.markCurrentOpened(picked);
-        await this.log("skip_replace", { articleUrl: picked.article.url, recoveredFromEnded: true });
-        return this.wrap("replace", await this.withConfiguredSources(picked), assigned);
+        return this._recoverSkipFromEndedSession(current);
       }
       await this.log("skip_noop", {
         ended: Boolean(current.session?.ended),
@@ -160,6 +164,19 @@ class ReadingLoopService {
     return this.wrap("replace", await this.withConfiguredSources(picked), assigned);
   }
 
+  async _resolveEarlyCross(earlyResult) {
+    if (earlyResult.pendingInvite?.articleUrl) {
+      const payload = await this.loadArticle(earlyResult.pendingInvite.articleUrl, { resume: false });
+      const inviteReason = earlyResult.pendingInvite.inviteReason || this.reasonFor(payload);
+      return this.wrap("invite", await this.withConfiguredSources(payload), earlyResult, {
+        inviteKind: "nextAfterCross",
+        inviteReason
+      });
+    }
+    await this.log("cross_noop", {});
+    return this.wrap("noop", await this.withConfiguredSources({}), earlyResult);
+  }
+
   async cross(progress = {}) {
     let crossed = null;
     let earlyResult = null;
@@ -172,13 +189,7 @@ class ReadingLoopService {
       return { state: crossed };
     });
     if (earlyResult) {
-      if (earlyResult.pendingInvite?.articleUrl) {
-        const payload = await this.loadArticle(earlyResult.pendingInvite.articleUrl, { resume: false });
-        const inviteReason = earlyResult.pendingInvite.inviteReason || this.reasonFor(payload);
-        return this.wrap("invite", await this.withConfiguredSources(payload), earlyResult, { inviteKind: "nextAfterCross", inviteReason });
-      }
-      await this.log("cross_noop", {});
-      return this.wrap("noop", await this.withConfiguredSources({}), earlyResult);
+      return this._resolveEarlyCross(earlyResult);
     }
 
     const snapshot = await this.persistCrossedSnapshot(crossed, progress);
