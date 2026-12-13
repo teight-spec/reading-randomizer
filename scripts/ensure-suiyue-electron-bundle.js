@@ -56,20 +56,31 @@ async function main({ sourceAppPath = sourceApp, ci = process.env.CI } = {}) {
   }
 
 
-  if (!bundleIsCurrent()) {
-    await fsp.mkdir(destDir, { recursive: true });
-    await fsp.rm(destApp, { recursive: true, force: true });
-    await fsp.cp(sourceApp, destApp, { recursive: true, verbatimSymlinks: true });
-    await fsp.writeFile(stampPath, `${electronVersion()}\n`, "utf8");
+  const macosDir = path.join(destApp, "Contents", "MacOS");
+  const officialBinary = path.join(macosDir, "Electron");
+  const namedBinary = path.join(macosDir, DISPLAY_NAME);
+
+  const leftoverPinyinBundle = path.join(destDir, "Suiyue.app");
+  if (fs.existsSync(leftoverPinyinBundle) && path.resolve(leftoverPinyinBundle) !== path.resolve(destApp)) {
+    await fsp.rm(leftoverPinyinBundle, { recursive: true, force: true });
   }
+
+  // Never overwrite an already-stamped Mach-O binary in-place on Apple Silicon:
+  // mutating a cached vnode invalidates kernel cs_blob page hashes and triggers SIGKILL.
+  if (bundleIsCurrent() && fs.existsSync(namedBinary)) {
+    process.stdout.write(`${namedBinary}\n`);
+    return { skipped: false, reused: true, binary: namedBinary };
+  }
+
+  await fsp.mkdir(destDir, { recursive: true });
+  await fsp.rm(destApp, { recursive: true, force: true });
+  await fsp.cp(sourceApp, destApp, { recursive: true, verbatimSymlinks: true });
 
   const plist = path.join(destApp, "Contents", "Info.plist");
   setPlistString(plist, "CFBundleName", DISPLAY_NAME);
   setPlistString(plist, "CFBundleDisplayName", DISPLAY_NAME);
-  const macosDir = path.join(destApp, "Contents", "MacOS");
-  const officialBinary = path.join(macosDir, "Electron");
-  const namedBinary = path.join(macosDir, DISPLAY_NAME);
   if (fs.existsSync(officialBinary)) {
+    await fsp.rm(namedBinary, { force: true });
     await fsp.copyFile(officialBinary, namedBinary);
     await fsp.chmod(namedBinary, 0o755);
   }
@@ -90,16 +101,14 @@ async function main({ sourceAppPath = sourceApp, ci = process.env.CI } = {}) {
     }
   }
 
-  const leftoverPinyinBundle = path.join(destDir, "Suiyue.app");
-  if (fs.existsSync(leftoverPinyinBundle) && path.resolve(leftoverPinyinBundle) !== path.resolve(destApp)) {
-    await fsp.rm(leftoverPinyinBundle, { recursive: true, force: true });
-  }
+  await fsp.writeFile(stampPath, `${electronVersion()}\n`, "utf8");
 
   const binary = fs.existsSync(namedBinary) ? namedBinary : officialBinary;
   if (!fs.existsSync(binary)) {
     throw new Error("Patched 随阅.app is missing the official Electron binary");
   }
   process.stdout.write(`${binary}\n`);
+  return { skipped: false, reused: false, binary };
 }
 
 module.exports = {
