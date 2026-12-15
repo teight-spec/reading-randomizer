@@ -1,6 +1,26 @@
 # 随阅（Reading Randomizer）
 
-一款 macOS 优先的本地桌面阅读器：从自选网站中轮换文章，提取干净正文，支持本地语音朗读、摘录卡片、专注模式与每日回顾，并把真正读完或手动留下的文章沉淀到可离线重读的本地知识库。
+[![License: MIT](https://img.shields.io/badge/License-MIT-2f6f4f?style=flat-square)](LICENSE)
+[![CI](https://github.com/teight-spec/reading-randomizer/actions/workflows/ci.yml/badge.svg)](https://github.com/teight-spec/reading-randomizer/actions/workflows/ci.yml)
+
+**macOS 优先的本地桌面阅读器**：从自选网站轮换文章，提取干净正文，支持离线朗读、摘录卡片、每日回顾，并把读完或手动留下的文章沉淀为可离线重读的本地知识库。
+
+- **状态**：源码可用，已做本地打包验证；暂无面向公众分发的 Developer ID 签名 / 公证安装包。
+- **许可证**：[MIT](LICENSE) 覆盖原创代码；第三方依赖保留各自许可。
+- **隐私**：默认在本机处理；可选远程翻译 / Groq 摘要默认关闭，启用前明示数据去向。
+
+![随阅本地阅读管线示意](docs/assets/architecture.svg)
+
+*示意图：展示主要边界与数据流，不是界面截图；界面实拍与 GIF 待补。*
+
+## 30 秒入口
+
+- **直接体验**：`npm ci && npm run dev`（macOS + Node.js 24 LTS；启动后无需配置来源就能离线试读或粘贴正文）
+- **验证改动**：`npm run verify`
+- **看它怎么守住隐私边界**：[docs/PRIVACY.md](docs/PRIVACY.md) · [docs/REQUEST_GOVERNANCE_AND_SITE_STRATEGY.md](docs/REQUEST_GOVERNANCE_AND_SITE_STRATEGY.md)
+- **看离线重读设计**：[docs/LOCAL_REREADING.md](docs/LOCAL_REREADING.md) · [docs/REREADING_CONTINUATION.md](docs/REREADING_CONTINUATION.md)
+
+---
 
 ## 主要能力
 
@@ -112,3 +132,7 @@ Renderer（本地严格 CSP 页面）
 | 前端设计约定 | [docs/FRONTEND.md](docs/FRONTEND.md) |
 | 请求治理与站点策略 | [docs/REQUEST_GOVERNANCE_AND_SITE_STRATEGY.md](docs/REQUEST_GOVERNANCE_AND_SITE_STRATEGY.md) |
 | 技术方案总览 | [docs/TECHNICAL_PLAN.md](docs/TECHNICAL_PLAN.md) |
+
+## 许可证
+
+原创代码与文档以 [MIT](LICENSE) 发布（© 2026 teight-spec）；第三方依赖（Electron、Readability、Cheerio、jsdom 等）保留各自许可。
