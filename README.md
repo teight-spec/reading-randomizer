@@ -9,9 +9,17 @@
 - **许可证**：[MIT](LICENSE) 覆盖原创代码；第三方依赖保留各自许可。
 - **隐私**：默认在本机处理；可选远程翻译 / Groq 摘要默认关闭，启用前明示数据去向。
 
+## 界面截图
+
+| 阅读界面 | 资料库 |
+| --- | --- |
+| ![随阅阅读界面：左侧导航与来源列表，顶部显示期号与阅读进度，右上角是「下一篇」主按钮](design-demos/implemented-ui.png) | ![随阅资料库：按分类管理来源，支持搜索与文章入口](design-demos/implemented-library-ui.png) |
+
+*仓库 `design-demos/` 中留存的界面截图（macOS）；图中文章与来源只用于展示界面，不随仓库分发。设计方向与迭代过程见 [design-demos/UI_DIRECTION_NOTES.md](design-demos/UI_DIRECTION_NOTES.md)。*
+
 ![随阅本地阅读管线示意](docs/assets/architecture.svg)
 
-*示意图：展示主要边界与数据流，不是界面截图；界面实拍与 GIF 待补。*
+*示意图：展示主要边界与数据流，不是界面截图。*
 
 ## 30 秒入口
 

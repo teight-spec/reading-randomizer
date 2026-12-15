@@ -5,6 +5,7 @@
   "private": true,
   "description": "Reading-first desktop app with source rotation, translation, and a local knowledge library.",
   "author": "teight-spec",
+  "license": "MIT",
   "main": "src/main/main.js",
   "scripts": {
     "dev": "electron .",
