@@ -65,7 +65,7 @@ class Translator {
     if (process.env.LIBRETRANSLATE_URL) {
       chain.push({
         name: "libretranslate",
-        label: "Google",
+        label: "LibreTranslate",
         run: async () => ({
           translatedText: await translateWithLibreTranslate(text, source, target),
           provider: "libretranslate",
@@ -411,23 +411,27 @@ function hashTranslationKey(material) {
 }
 
 function formatTranslationUnavailable(failures) {
-  const googleError = failures.get("Google");
-  const myMemoryError = failures.get("MyMemory");
-  const deeplError = failures.get("DeepL");
-  const primaryMessage = googleError?.message || "unavailable";
-
-  if (deeplError) {
+  const entries = [...failures.entries()];
+  if (!entries.length) {
     return {
-      translatedText: `Translation unavailable. Google: ${primaryMessage}; DeepL: ${deeplError.message}`,
-      provider: "google-translate+deepl",
+      translatedText: "Translation unavailable. Google: unavailable.",
+      provider: "google-translate",
       cached: false,
-      error: deeplError.message
+      error: "unavailable"
     };
   }
 
+  const detail = entries
+    .map(([label, error]) => `${label}: ${error?.message || "unavailable"}`)
+    .join("; ");
+  const [primaryLabel, primaryError] = entries[0];
+  const primaryMessage = primaryError?.message || "unavailable";
+  const hasDeepL = entries.some(([label]) => label === "DeepL");
+  const primaryProvider = primaryLabel === "LibreTranslate" ? "libretranslate" : "google-translate";
+
   return {
-    translatedText: `Translation unavailable. Google: ${primaryMessage}${myMemoryError ? `; MyMemory: ${myMemoryError.message}` : ""}.`,
-    provider: "google-translate",
+    translatedText: `Translation unavailable. ${detail}.`,
+    provider: hasDeepL ? `${primaryProvider}+deepl` : primaryProvider,
     cached: false,
     error: primaryMessage
   };
