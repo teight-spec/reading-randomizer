@@ -142,6 +142,8 @@ module.exports = function registerQuickTranslatePanelTests({ test, fs, path, ass
 
     const utilsSource = await fs.readFile(path.join(__dirname, "..", "src", "renderer", "readerUtils.js"), "utf8");
     window.eval(utilsSource);
+    const presentationSource = await fs.readFile(path.join(__dirname, "..", "src", "renderer", "translatePresentation.js"), "utf8");
+    window.eval(presentationSource);
     const sessionSource = await fs.readFile(path.join(__dirname, "..", "src", "renderer", "nextReadingSession.js"), "utf8");
     window.eval(sessionSource);
     const source = await fs.readFile(path.join(__dirname, "..", "src", "renderer", "app.js"), "utf8");
@@ -432,6 +434,56 @@ module.exports = function registerQuickTranslatePanelTests({ test, fs, path, ass
     );
     assert.equal(isQuickTranslateOpen(harness.document), false, "old packet must not reopen the panel on a new article");
     assert.equal(readerWidthVar(harness.document) || widthBefore, widthBefore);
+    harness.dom.window.close();
+  });
+
+  test("LibreTranslate fallback shows the shared badge and AI button, and a 1280px window keeps the column clear while pinned", async () => {
+    let payloadResult = {
+      translatedText: "LT_RESULT",
+      provider: "libretranslate",
+      fallback: true,
+      cached: false
+    };
+    const harness = await loadQuickTranslateHarness({
+      translateText: () => payloadResult
+    });
+    Object.defineProperty(harness.window, "innerWidth", { configurable: true, value: 1280 });
+    await harness.selectInArticle("ALPHA_SELECTION_TEXT");
+    await harness.waitForPanel(true);
+    await waitFor(
+      () => (harness.document.querySelector("#quickTranslateMeta")?.textContent || "").includes("LibreTranslate（回退）"),
+      800,
+      "LibreTranslate fallback label did not render"
+    );
+    const meta = harness.document.querySelector("#quickTranslateMeta");
+    assert.equal(meta.querySelector('[data-quick-translate-action="open-settings"]')?.textContent, "启用 AI 精译");
+    assert.equal(harness.document.documentElement.style.getPropertyValue("--reading-column-shift").trim(), "170px");
+    assert.equal(harness.document.documentElement.style.getPropertyValue("--translate-panel-width").trim(), "320px");
+
+    harness.click("#pinTranslateButton");
+    assert.equal(harness.document.querySelector("#quickTranslate").classList.contains("pinned"), true);
+    assert.equal(
+      harness.document.documentElement.style.getPropertyValue("--reading-column-shift").trim(),
+      "170px",
+      "pinning must keep the column clearance"
+    );
+
+    payloadResult = {
+      translatedText: "GROQ_RESULT",
+      provider: "groq",
+      model: "qwen/qwen3.6-27b",
+      cached: false
+    };
+    await harness.selectInArticle("BETA_SELECTION_TEXT");
+    await waitFor(
+      () => (harness.document.querySelector("#quickTranslateMeta")?.textContent || "").includes("Groq AI 精译"),
+      800,
+      "Groq label did not render"
+    );
+    assert.equal(
+      harness.document.querySelector("#quickTranslateMeta").querySelector('[data-quick-translate-action="open-settings"]'),
+      null
+    );
     harness.dom.window.close();
   });
 };

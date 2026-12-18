@@ -1039,11 +1039,7 @@ select {
 
 .reading-stage:has(#quickTranslate:not(.hidden)) .reader-article,
 .reading-stage:has(#quickTranslate:not(.hidden)) .reading-closeout {
-  transform: translate3d(
-    calc(-1 * min(156px, max(0px, (100vw - var(--sidebar-width) - var(--reader-width)) / 2 - 36px))),
-    0,
-    0
-  );
+  transform: translate3d(calc(-1 * var(--reading-column-shift, 0px)), 0, 0);
 }
 
 .article-eyebrow {
@@ -1148,7 +1144,7 @@ select {
   bottom: 14px;
   z-index: 20;
   flex: none;
-  width: min(344px, calc(100% - 32px));
+  width: min(var(--translate-panel-width, 344px), calc(100% - 32px));
   height: auto;
   max-height: none;
   overflow: auto;
@@ -1286,6 +1282,7 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin: 10px 20px 0;
   color: var(--muted);

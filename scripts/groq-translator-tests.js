@@ -182,4 +182,64 @@ module.exports = function registerGroqTranslatorTests({ test, fs, path, assert, 
     assert.match(html, /<details id="sourceManagementDetails"/);
     assert.match(html, /添加网站与导入书签/);
   });
+
+  test("LibreTranslate failures are attributed to LibreTranslate, not Google", async () => {
+    const previousLibre = process.env.LIBRETRANSLATE_URL;
+    const previousDeepL = process.env.DEEPL_API_KEY;
+    process.env.LIBRETRANSLATE_URL = "http://127.0.0.1:9";
+    process.env.DEEPL_API_KEY = "test-deepl-key";
+    try {
+      const groqError = new Error("Groq not configured");
+      groqError.code = "GROQ_NOT_CONFIGURED";
+      const translator = new Translator({
+        groqTranslator: { translate: async () => { throw groqError; } }
+      });
+      const chain = translator.buildProviderChain({ text: "Hello ecosystem", source: "auto", target: "zh-CN" });
+      assert.equal(chain.find((item) => item.name === "libretranslate").label, "LibreTranslate");
+      translator.buildProviderChain = function buildFailingChain(args) {
+        return Translator.prototype.buildProviderChain.call(this, args).map((candidate) => ({
+          ...candidate,
+          run: async () => {
+            throw new Error(`${candidate.name} down`);
+          }
+        }));
+      };
+      const result = await translator.translate({ text: "Hello ecosystem", direction: "zh" });
+      assert.match(result.translatedText, /LibreTranslate: libretranslate down/);
+      assert.match(result.translatedText, /MyMemory: mymemory down/);
+      assert.match(result.translatedText, /DeepL: deepl down/);
+      assert.equal(result.translatedText.includes("Google:"), false);
+      assert.equal(result.provider, "libretranslate+deepl");
+      assert.equal(result.error, "libretranslate down");
+    } finally {
+      if (previousLibre === undefined) delete process.env.LIBRETRANSLATE_URL;
+      else process.env.LIBRETRANSLATE_URL = previousLibre;
+      if (previousDeepL === undefined) delete process.env.DEEPL_API_KEY;
+      else process.env.DEEPL_API_KEY = previousDeepL;
+    }
+  });
+
+  test("Google remains the attributed primary when LibreTranslate is not configured", async () => {
+    const previousLibre = process.env.LIBRETRANSLATE_URL;
+    delete process.env.LIBRETRANSLATE_URL;
+    try {
+      const translator = new Translator({});
+      translator.buildProviderChain = function buildFailingChain(args) {
+        return Translator.prototype.buildProviderChain.call(this, args).map((candidate) => ({
+          ...candidate,
+          run: async () => {
+            throw new Error(`${candidate.name} down`);
+          }
+        }));
+      };
+      const result = await translator.translate({ text: "Hello ecosystem", direction: "zh" });
+      assert.match(result.translatedText, /Google: google-translate down/);
+      assert.match(result.translatedText, /MyMemory: mymemory down/);
+      assert.equal(result.translatedText.includes("LibreTranslate:"), false);
+      assert.equal(result.provider, "google-translate");
+    } finally {
+      if (previousLibre === undefined) delete process.env.LIBRETRANSLATE_URL;
+      else process.env.LIBRETRANSLATE_URL = previousLibre;
+    }
+  });
 };

@@ -661,7 +661,7 @@
             <button type="submit" class="ghost">保存模型</button>
           </div>
         </form>
-        <p class="settings-help">密钥会使用 macOS 钥匙串安全加密存储，不会回显在此页面。配置后，划词翻译会优先使用 Groq（每日限额 80 次 / 80,000 字），同时用于已读文章的知识库摘要；未配置时划词翻译自动回退至免费翻译服务。</p>
+        <p class="settings-help">密钥会使用 macOS 钥匙串安全加密存储，不会回显在此页面。划词翻译优先使用 Groq（每日限额 80 次 / 80,000 字）。没有配置密钥，或 Groq 请求失败时，选中的文字会按顺序改用第三方翻译：默认先 Google，再 MyMemory；若你配置了 LibreTranslate，会用它代替 Google，若配置了 DeepL，会排在最后。知识库 AI 摘要只使用 Groq，不会回退到这些翻译服务。</p>
         <div class="privacy-setting-row">
           <div>
             <strong>允许远程划词翻译</strong>
@@ -715,6 +715,7 @@
   <script src="./shelfUi.js"></script>
   <script src="./boundedCache.js"></script>
   <script src="./librarySourcesUi.js"></script>
+  <script src="./translatePresentation.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

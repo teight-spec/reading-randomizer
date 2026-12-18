@@ -150,6 +150,8 @@ module.exports = function registerSourceCategoryTests({ test, fs, path, assert, 
 
     const utilsSource = await fs.readFile(path.join(__dirname, "..", "src", "renderer", "readerUtils.js"), "utf8");
     window.eval(utilsSource);
+    const presentationSource = await fs.readFile(path.join(__dirname, "..", "src", "renderer", "translatePresentation.js"), "utf8");
+    window.eval(presentationSource);
     const librarySource = await fs.readFile(path.join(__dirname, "..", "src", "renderer", "librarySourcesUi.js"), "utf8");
     window.eval(librarySource);
     const sessionSource = await fs.readFile(path.join(__dirname, "..", "src", "renderer", "nextReadingSession.js"), "utf8");

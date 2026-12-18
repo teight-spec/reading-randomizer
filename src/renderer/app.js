@@ -632,6 +632,7 @@ function bindEvents() {
     handleReaderSelectionEvent(event);
   }, true);
   document.addEventListener("selectionchange", handleSelectionChange);
+  window.addEventListener("resize", () => syncReadingColumnShift());
   elements.drawer?.addEventListener("close", () => {
     if (elements.drawer.open) return;
     const target = state.drawerOpener;
@@ -1446,6 +1447,34 @@ function applyReaderSettings() {
   const lineWidth = document.getElementById("settingsLineWidth");
   if (typeSize) typeSize.textContent = `${state.readerFontSize}`;
   if (lineWidth) lineWidth.textContent = `${state.readerWidth}`;
+  syncReadingColumnShift();
+}
+
+function syncReadingColumnShift(options = {}) {
+  const presentation = window.TranslatePresentation;
+  if (!presentation?.resolveTranslatePanelFrame || !document.documentElement) return;
+  const open = options.open === true || (
+    options.open !== false
+    && elements.quickTranslate
+    && !elements.quickTranslate.classList.contains("hidden")
+  );
+  const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
+  const layout = presentation.TRANSLATE_PANEL_LAYOUT;
+  const narrow = viewportWidth <= layout.narrowViewportMax;
+  const sidebarRaw = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-width"));
+  const sidebarWidth = Number.isFinite(sidebarRaw) && sidebarRaw > 0
+    ? sidebarRaw
+    : (narrow ? layout.narrowSidebarWidth : layout.sidebarWidth);
+  const readerRaw = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--reader-width"));
+  const readerWidth = Number.isFinite(readerRaw) && readerRaw > 0 ? readerRaw : state.readerWidth;
+  const frame = presentation.resolveTranslatePanelFrame({
+    viewportWidth,
+    readerWidth,
+    sidebarWidth,
+    zenMode: document.body.classList.contains("is-zen-mode")
+  });
+  document.documentElement.style.setProperty("--translate-panel-width", `${frame.panelWidth}px`);
+  document.documentElement.style.setProperty("--reading-column-shift", `${open ? frame.shift : 0}px`);
 }
 
 function openDrawer(panelName, opener, options = {}) {
@@ -1547,22 +1576,12 @@ async function handleSelectionTranslation() {
   }
 }
 
-function isFallbackTranslationProvider(provider) {
-  return ["google-translate", "mymemory", "libretranslate", "deepl"].includes(String(provider || ""));
+function formatTranslationProviderLabel(result) {
+  return window.TranslatePresentation?.formatTranslationProviderLabel(result) || "";
 }
 
-function formatTranslationProviderLabel(result) {
-  if (!result) return "";
-  const provider = String(result.provider || "");
-  if (provider === "groq") {
-    return result.model ? `Groq AI 精译 · ${result.model}` : "Groq AI 精译";
-  }
-  if (provider === "google-translate") return result.fallback ? "Google 免费翻译（回退）" : "Google 免费翻译";
-  if (provider === "mymemory") return "MyMemory 免费翻译（回退）";
-  if (provider === "deepl") return "DeepL 翻译（回退）";
-  if (provider === "libretranslate") return "LibreTranslate";
-  if (provider === "local-stub") return "本地测试翻译";
-  return provider;
+function shouldOfferAiUpgrade(result) {
+  return window.TranslatePresentation?.shouldOfferAiUpgrade(result) === true;
 }
 
 function renderQuickTranslateMeta(options) {
@@ -1600,7 +1619,7 @@ function renderQuickTranslateMeta(options) {
       elements.quickTranslateMeta.innerHTML = "";
       return;
     }
-    const showUpgradeHint = isFallbackTranslationProvider(options.result.provider);
+    const showUpgradeHint = shouldOfferAiUpgrade(options.result);
     elements.quickTranslateMeta.innerHTML = `
       <span>${escapeHtml(parts.join(" · "))}</span>
       ${showUpgradeHint ? '<button type="button" class="ghost quick-meta-btn" data-quick-translate-action="open-settings">启用 AI 精译</button>' : ""}
@@ -1723,6 +1742,7 @@ function showQuickTranslate(sourceText, resultText, { loading } = {}) {
   elements.quickTranslateResult.textContent = resultText;
   const isLoading = typeof loading === "boolean" ? loading : /正在翻译|translating/i.test(resultText);
   elements.quickTranslate.classList.toggle("loading", isLoading);
+  syncReadingColumnShift({ open: true });
   elements.quickTranslate.classList.remove("hidden");
 }
 
@@ -1741,6 +1761,7 @@ function closeQuickTranslate(options = {}) {
   state.quickTranslateClosed = true;
   renderQuickTranslateMeta(null);
   elements.quickTranslate.classList.add("hidden");
+  syncReadingColumnShift({ open: false });
 }
 
 function toggleTranslatePin() {
@@ -1831,7 +1852,7 @@ async function refreshAiSettings() {
           : "";
         elements.translationEngineStatus.textContent = `划词翻译优先使用 Groq${budgetNote}`;
       } else {
-        elements.translationEngineStatus.textContent = "划词翻译当前使用免费引擎（保存 Groq 密钥后自动切换至 Groq）";
+        elements.translationEngineStatus.textContent = "划词翻译当前改用第三方翻译（保存 Groq 密钥后优先使用 Groq）";
       }
     }
     elements.groqApiKeyInput.placeholder = settings.configured ? "已配置 — 输入新密钥可替换" : "gsk_...";
@@ -1960,7 +1981,7 @@ async function clearGroqApiKey() {
     elements.groqApiKeyInput.value = "";
     state.translationCache?.clear?.();
     await refreshAiSettings();
-    showToast("已清除保存的 Groq API 密钥，划词翻译将回退至免费引擎。");
+    showToast("已清除保存的 Groq API 密钥，划词翻译将改用第三方翻译。");
   } catch (error) {
     showToast(`设置未保存：${error.message}`);
     reportRuntimeError("groq_api_key_clear_failed", error);
@@ -2497,6 +2518,7 @@ function setZenMode(enabled) {
     elements.zenModeButton.setAttribute("aria-pressed", active ? "true" : "false");
   }
   elements.zenExitButton?.classList.toggle("hidden", !active);
+  syncReadingColumnShift();
 }
 
 function updateRemainingReadingTime(completionPercent = 0, completed = false) {
