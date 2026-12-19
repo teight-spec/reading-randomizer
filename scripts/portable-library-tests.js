@@ -61,6 +61,32 @@ module.exports = function registerPortableLibraryTests({ test, fs, path, assert,
     });
   });
 
+  test("portable backup restores the article without exporting or deleting private marks", async () => {
+    const { ReadingLoopStore } = require("../src/main/services/readingLoopStore");
+    const { addMarkToState, marksFor } = require("../src/main/services/readingMarks");
+    await withDatabases(async (root, source, dest) => {
+      seeded(source);
+      const sourceMarks = new ReadingLoopStore(path.join(root, "source"));
+      const destMarks = new ReadingLoopStore(path.join(root, "destination"));
+      const quote = "泥痕和苔藓";
+      const note = "合成私密批注：不要导出";
+      await sourceMarks.mutate((state) => addMarkToState(state, sourceUrl, { quote, note }));
+      assert.equal(marksFor(await sourceMarks.load(), sourceUrl)[0].note, note);
+      const before = await fs.readFile(sourceMarks.filePath);
+      const file = path.join(root, "notes-scope.json");
+      const exporter = createBackupController({ database: source, saveDialog: dialogTo(file) });
+      assert.equal((await exporter.export()).count, 1);
+      const bytes = await fs.readFile(file);
+      assert.equal(bytes.includes(note), false);
+      const importer = createBackupController({ database: dest });
+      assert.deepEqual(importer.apply(importer.prepare(bytes).token), { added: 1, skipped: 0 });
+      const [article] = dest.listLibraryPage({ query: quote }).articles;
+      assert.equal(dest.openSavedReread(article.id).savedOffset, offset);
+      assert.deepEqual(marksFor(await destMarks.load(), sourceUrl), []);
+      assert.deepEqual(await fs.readFile(sourceMarks.filePath), before);
+    });
+  });
+
   test("duplicated recovery preserves the reader's current article and position, but keeps distinct attributions", async () => {
     await withDatabases(async (_root, source, dest) => {
       seeded(source);

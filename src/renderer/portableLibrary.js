@@ -76,9 +76,9 @@
       if (result.cancelled) return;
       if (result.error) return showError(result.error);
       show("result");
-      ui.heading.textContent = "备份已保存";
+      ui.heading.textContent = "正文备份已保存";
       const omitted = result.omitted ? `另有 ${result.omitted} 条记录没有本地正文，未包含。` : "";
-      ui.resultText.textContent = `已保存 ${result.count} 篇正文到「${result.name}」。${omitted}`;
+      ui.resultText.textContent = `已保存 ${result.count} 篇正文到「${result.name}」。${omitted}划线和批注仍留在原来的随阅，不在备份中。`;
     }, "write"));
     ui.file.addEventListener("change", () => {
       const file = ui.file.files[0];
@@ -141,8 +141,8 @@
       const restoring = button.dataset.libraryBackup === "restore";
       ui.export.hidden = restoring;
       ui.privacy.hidden = restoring;
-      ui.description.textContent = restoring ? "选择随阅导出的备份，先看会添加多少篇，再决定。"
-        : "把已保存的正文、标题、出处和重读位置带到另一台 Mac。";
+      ui.description.textContent = restoring ? "选择随阅导出的正文备份，先预览再添加。不恢复划线或批注。"
+        : "把已保存的正文、标题、出处和重读位置带到另一台 Mac。不含划线、批注或稍后读清单。";
       ui.dialog.showModal();
       show("options");
       if (restoring) {
